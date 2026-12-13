@@ -28,6 +28,12 @@ public:
     int dragged{}, dragRow{-1}, targetRow{-1};
     double dragStart{}, preview{}, previewLength{};
     bool cloning{}, trimming{}, freeSnap{}, painting{};
+    // Distance from the grabbed point to the clip's left edge, so a drag moves by the
+    // same amount the mouse moved instead of snapping the clip under the cursor.
+    float dragGrabOffset{};
+    // Trimming is an explicit 6 px edge with its own cursor; the body always moves.
+    static constexpr float trimZone = 6.0F;
+    int hovered{}; // Clip under the cursor, for the trim cursor and hover feedback.
     double paintAnchor{};
     std::vector<double> stroke;
     explicit Canvas(Workspace& m):model(m){setName("Playlist. P draw, B paint, E select. Shift drag clones, Alt bypasses snap.");setWantsKeyboardFocus(true);setComponentID(WorkspaceView::playlistID);}
@@ -40,13 +46,42 @@ public:
         g.fillAll(bg);
         for(int bar=0;bar<16;++bar){const int x=static_cast<int>(bar*4*beatWidth);if((bar/4)%2==0){g.setColour(juce::Colour(0xff181818));g.fillRect(x,0,static_cast<int>(4*beatWidth),getHeight());}g.setColour(line);g.drawVerticalLine(x,0,static_cast<float>(getHeight()));for(int b=1;b<4;++b){g.setColour(line.withAlpha(0.35F));g.drawVerticalLine(x+static_cast<int>(b*beatWidth),0,static_cast<float>(getHeight()));}}
         for(std::size_t row=0;row<model.tracks().size();++row){const auto& track=model.tracks()[row];g.setColour(line);g.drawHorizontalLine(static_cast<int>(row+1)*laneHeight-1,0,static_cast<float>(getWidth()));
-            for(const auto& c:track.clips){const auto r=clipBounds(c,static_cast<int>(row));if(!g.getClipBounds().intersects(r.toNearestInt()))continue;const auto* p=model.pattern(c.pattern);if(!p)continue;drawPatternClip(g,*p,r,c.offset,dragged==c.id?previewLength:c.length,model.selectedClip()==c.id,track.muted||c.muted);
+            for(const auto& c:track.clips){const auto r=clipBounds(c,static_cast<int>(row));
+                if(!g.getClipBounds().intersects(r.toNearestInt()))continue;
+                const auto* p=model.pattern(c.pattern);if(!p)continue;
+                drawPatternClip(g,*p,r,c.offset,dragged==c.id?previewLength:c.length,model.selectedClip()==c.id,track.muted||c.muted);
+                if(hovered==c.id && dragged!=c.id && model.selectedClip()!=c.id){
+                    g.setColour(ink.withAlpha(0.55F));g.drawRoundedRectangle(r.reduced(0.5F),2.0F,1.0F);
+                }
+                // The trim edge is explicit: show the grab handle when the cursor is there.
+                if(hovered==c.id && r.getWidth()>2*trimZone+2){
+                    g.setColour(ui::focus.withAlpha(0.75F));
+                    g.fillRect(r.getRight()-2.0F,r.getY()+3.0F,1.5F,r.getHeight()-6.0F);
+                }
             }
         }
         if(painting){g.setColour(ink.withAlpha(0.22F));const auto* p=model.pattern(model.activePattern());if(p)for(auto at:stroke)g.fillRect(static_cast<float>(at*beatWidth),static_cast<float>(dragRow*laneHeight+5),static_cast<float>(p->length)/96*static_cast<float>(beatWidth),static_cast<float>(laneHeight-10));}
-        g.setColour(ink);g.fillRect(static_cast<float>(model.position()*beatWidth),0.0F,1.0F,static_cast<float>(getHeight()));
+        // Two-tone playhead: a bright core over a dark 1 px shadow stays visible against
+        // both the lane background and a clip's own contrast marks.
+        const float head=static_cast<float>(model.position()*beatWidth);
+        g.setColour(bg.withAlpha(0.9F));g.fillRect(head-1.0F,0.0F,3.0F,static_cast<float>(getHeight()));
+        g.setColour(ink);g.fillRect(head,0.0F,1.0F,static_cast<float>(getHeight()));
     }
-    const SketchClip* hit(juce::Point<float> at) const {for(std::size_t row=0;row<model.tracks().size();++row)for(const auto& c:model.tracks()[row].clips)if(clipBounds(c,static_cast<int>(row)).contains(at))return &c;return nullptr;}
+    const SketchClip* hit(juce::Point<float> at) const {
+        // A one-pixel clip can be almost impossible to hit, so the click target is the
+        // drawn box grown by 2 px on each side; overlapping candidates are impossible
+        // because a lane never holds two clips at the same span.
+        for(std::size_t row=0;row<model.tracks().size();++row)
+            for(const auto& c:model.tracks()[row].clips)
+                if(clipBounds(c,static_cast<int>(row)).expanded(2.0F,0.0F).contains(at)) return &c;
+        return nullptr;
+    }
+    // Measured against the clip's committed (not preview) bounds, so the zone cannot
+    // slide away from the cursor while the edge is being dragged.
+    bool inTrimZone(const SketchClip& c,int row,juce::Point<float> at) const {
+        const auto r=clipBounds(SketchClip{0,c.beat,c.length,0,false},row);
+        return r.getWidth()>2*trimZone+2 && at.x>=r.getRight()-trimZone && at.x<=r.getRight()+2;
+    }
     void mouseDown(const juce::MouseEvent& e) override {
         grabKeyboardFocus();panning=e.mods.isMiddleButtonDown();if(panning){dragged=0;painting=false;if(panStart)panStart();return;}dragged=0;painting=false;stroke.clear();dragRow=targetRow=e.y/laneHeight;freeSnap=e.mods.isAltDown();const double at=e.position.x/beatWidth;
         if(tool==Tool::zoom){if(zoomRequested)zoomRequested();return;}
@@ -54,17 +89,43 @@ public:
             if(e.mods.isRightButtonDown() || tool==Tool::erase){model.removeClip();changed();return;}
             if(tool==Tool::mute){model.toggleClipMute(c.id);changed();return;}
             if(tool==Tool::slice){model.sliceClip(c.id,Workspace::snapped(at,model.grid));changed();return;}
-            dragged=c.id;dragStart=c.beat;preview=c.beat;previewLength=c.length;cloning=e.mods.isShiftDown();trimming=!cloning && e.position.x>static_cast<float>((c.beat+c.length)*beatWidth-6);changed();return;
+            dragged=c.id;dragStart=c.beat;preview=c.beat;previewLength=c.length;cloning=e.mods.isShiftDown();
+            dragGrabOffset=e.position.x-static_cast<float>(c.beat*beatWidth);
+            const int row=model.clipLane(c.id);
+            trimming=!cloning && row>=0 && inTrimZone(c,row,e.position);
+            changed();return;
         }
         if(dragRow<0 || dragRow>=static_cast<int>(model.tracks().size()))return;
         model.selectTrack(dragRow);
-        if(tool==Tool::draw && !e.mods.isRightButtonDown())model.placePattern(dragRow,at);
-        else if(tool==Tool::paint && !e.mods.isRightButtonDown()){painting=true;paintAnchor=Workspace::snapped(at,model.grid);stroke={paintAnchor};}
-        else model.seek(at);
+        // A plain press in Draw/Paint only selects the lane and positions the playhead;
+        // it must never create a clip, or clearing a selection would leave clips behind.
+        // Creating is an explicit drag (mouseUp commits the stroke), the toolbar button,
+        // or a double-click.
+        // Only the tools that do not create clips scrub the transport on an empty lane;
+        // in Draw/Paint the press is a stroke anchor, so the playhead stays put.
+        if(e.mods.isRightButtonDown()){model.seek(at);changed();return;}
+        if(tool==Tool::draw || tool==Tool::paint){
+            // Arm a stroke; it only becomes an edit once the cursor actually moves.
+            painting=true;paintAnchor=Workspace::snapped(at,model.grid);stroke={paintAnchor};
+        } else model.seek(at);
         changed();
+    }
+    void mouseMove(const juce::MouseEvent& e) override {
+        const auto* c=hit(e.position);
+        const int row=c!=nullptr?model.clipLane(c->id):-1;
+        const bool edge=c!=nullptr && row>=0 && inTrimZone(*c,row,e.position);
+        setMouseCursor(edge?juce::MouseCursor::LeftRightResizeCursor
+                           :c!=nullptr?juce::MouseCursor::DraggingHandCursor
+                                      :juce::MouseCursor::NormalCursor);
+        const int next=hovered;
+        if(c!=nullptr) hovered=c->id; else hovered=0;
+        if(next!=hovered) repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if(panning){if(panBy)panBy(e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());return;}
+        // A clip drag always wins over a pending stroke: previously paint mode swallowed
+        // every drag, so a clip could not be moved at all while Paint was selected.
+        if(painting && dragged==0 && !strokeMovedEnough(e)){return;}
         if(painting){const auto* p=model.pattern(model.activePattern());if(!p)return;
             // Repeats follow the drag in either direction from the fixed anchor, so a
             // right-to-left stroke paints the same span as a left-to-right one.
@@ -73,18 +134,35 @@ public:
             if(end>=paintAnchor)for(double at=paintAnchor;at<=end && at<=limit;at+=length)stroke.push_back(at);
             else for(double at=paintAnchor;at>=end && at>=0;at-=length)stroke.push_back(at);
             repaint();return;}
-        if(const auto* c=model.clip(dragged)){const double delta=e.getDistanceFromDragStartX()/beatWidth;const auto value=freeSnap?dragStart+delta:Workspace::snapped(dragStart+delta,model.grid);if(trimming)previewLength=std::clamp(freeSnap?c->length+delta:Workspace::snapped(c->length+delta,model.grid),0.25,Workspace::duration-c->beat);else{preview=std::clamp(value,0.0,Workspace::duration-c->length);targetRow=std::clamp(e.y/laneHeight,0,static_cast<int>(model.tracks().size())-1);}repaint();}
+        if(const auto* c=model.clip(dragged)){
+            // Moving is measured from the grab point, not from the clip's origin, so the
+            // clip stays under the cursor and a 2 px wobble does not teleport it.
+            const double target=e.position.x-dragGrabOffset;
+            const double delta=e.getDistanceFromDragStartX()/beatWidth;
+            const auto value=freeSnap?target/beatWidth:Workspace::snapped(target/beatWidth,model.grid);if(trimming)previewLength=std::clamp(freeSnap?c->length+delta:Workspace::snapped(c->length+delta,model.grid),0.25,Workspace::duration-c->beat);else{preview=std::clamp(value,0.0,Workspace::duration-c->length);targetRow=std::clamp(e.y/laneHeight,0,static_cast<int>(model.tracks().size())-1);}repaint();}
     }
     void mouseUp(const juce::MouseEvent&) override {
         if(panning){panning=false;return;}
-        if(painting){painting=false;model.paintPattern(dragRow,stroke);stroke.clear();changed();}
+        if(painting){
+            painting=false;
+            // A press without movement is a selection, not an edit: only a real stroke
+            // places clips, so clicking a lane never leaves an unwanted clip behind.
+            if(stroke.size()>1)model.paintPattern(dragRow,stroke);
+            stroke.clear();changed();
+        }
         if(dragged!=0){const int id=dragged;dragged=0;if(trimming)model.resizeClip(id,previewLength);else if(cloning)model.clonePlacement(id,targetRow,preview);else model.moveClipTo(id,targetRow,preview,!freeSnap);changed();}
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
         if(wheel.deltaY==0)return;
-        if(e.mods.isCtrlDown()){if(zoomAt)zoomAt(wheel.deltaY>0?1.25:0.8,e.position.x/(Workspace::duration*beatWidth));}
+        if(e.mods.isCtrlDown()){if(zoomAt)zoomAt(wheel.deltaY>0?1.25:0.8,static_cast<double>(e.position.x)/std::max(1,getWidth()));}
         else if(e.mods.isAltDown()){if(heightZoom)heightZoom(wheel.deltaY>0?1.1:1/1.1);}
         else juce::Component::mouseWheelMove(e,wheel);
+    }
+    // A stroke exists only once the cursor has left the press point by a few pixels.
+    bool strokeMovedEnough(const juce::MouseEvent& e) const {
+        static constexpr int threshold=4;
+        return std::abs(e.getDistanceFromDragStartX())>=threshold
+            || std::abs(e.getDistanceFromDragStartY())>=threshold;
     }
     static int draggedPatternId(const juce::var& description) {
         const auto text=description.toString();
@@ -112,6 +190,17 @@ public:
     bool vertical{};
     explicit ResizeGrip(bool v=false):vertical(v){setMouseCursor(v?juce::MouseCursor::UpDownResizeCursor:juce::MouseCursor::LeftRightResizeCursor);setName("Resize panel");}
     void mouseDown(const juce::MouseEvent&) override {last=0;}
+    void mouseMove(const juce::MouseEvent& e) override {
+        const auto* c=hit(e.position);
+        const int row=c!=nullptr?model.clipLane(c->id):-1;
+        const bool edge=c!=nullptr && row>=0 && inTrimZone(*c,row,e.position);
+        setMouseCursor(edge?juce::MouseCursor::LeftRightResizeCursor
+                           :c!=nullptr?juce::MouseCursor::DraggingHandCursor
+                                      :juce::MouseCursor::NormalCursor);
+        const int next=hovered;
+        if(c!=nullptr) hovered=c->id; else hovered=0;
+        if(next!=hovered) repaint();
+    }
     void mouseDrag(const juce::MouseEvent& e) override {const int value=vertical?e.getDistanceFromDragStartY():e.getDistanceFromDragStartX();if(resize)resize(value-last);last=value;}
 };
 class ScrollingView final : public juce::Viewport {
@@ -527,6 +616,87 @@ juce::String WorkspaceView::runPlaylistContractTest() {
     juce::DragAndDropTarget::SourceDetails missing{
         juce::String(patternDragPrefix) + "99999", playlist, {8, 8}};
     if (canvas->isInterestedInDragSource(missing)) return "Playlist accepted a deleted source";
+
+    // A lane never holds two clips at the same span: dropping onto an occupied span is
+    // refused, so the renderer and hit-testing always have exactly one answer.
+    {
+        perform(ShellAction::demo);
+        if (!i.model.addTrack("Collision lane")) return "Track creation failed";
+        const auto lane = i.model.tracks().size() - 1;
+        const int source2 = i.model.patterns().front().id;
+        const int sourceLength = i.model.pattern(source2)->length / Workspace::ticksPerBeat;
+        if (!i.model.placePattern(static_cast<int>(lane), 0)) return "First placement failed";
+        const auto count = i.model.tracks()[lane].clips.size();
+        juce::DragAndDropTarget::SourceDetails overlap{
+            juce::String(patternDragPrefix) + juce::String(source2), playlist,
+            {static_cast<int>(i.canvas.beatWidth), static_cast<int>(lane * i.canvas.laneHeight + 8)}};
+        canvas->itemDropped(overlap);
+        if (i.model.tracks()[lane].clips.size() != count) return "A drop stacked a second clip on an occupied span";
+        if (sourceLength < 1) return "Unexpected source length";
+    }
+
+    // A click (press and release without movement) selects the lane and creates nothing,
+    // even in Draw/Paint: an accidental click must never leave a clip behind.
+    for (const auto tool : {Canvas::Tool::draw, Canvas::Tool::paint}) {
+        perform(ShellAction::demo);
+        if (!i.model.addTrack("Click lane")) return "Track creation failed";
+        const auto lane = i.model.tracks().size() - 1;
+        impl_->refresh();
+        const auto before = i.model.tracks()[lane].clips.size();
+        const auto point = juce::Point<float>{static_cast<float>(6 * i.canvas.beatWidth),
+                                              static_cast<float>(lane * i.canvas.laneHeight + 8)};
+        i.canvas.tool = tool;
+        i.canvas.mouseDown(playlistEvent(i.canvas, point, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseUp(playlistEvent(i.canvas, point, juce::ModifierKeys::leftButtonModifier));
+        if (i.model.tracks()[lane].clips.size() != before) return "A click created a clip";
+        if (i.model.selectedTrack() != static_cast<int>(lane)) return "A click did not select the lane";
+    }
+
+    // Dragging a clip is grab-relative and works in every tool, including Paint (where
+    // the old code swallowed the drag). Undo must show exactly one step for the move.
+    {
+        perform(ShellAction::demo);
+        if (!i.model.addTrack("Drag lane")) return "Track creation failed";
+        const auto lane = i.model.tracks().size() - 1;
+        const int source3 = i.model.patterns().front().id; // Four beats.
+        if (!i.model.selectPattern(source3)) return "Could not select the drag source";
+        if (!i.model.placePattern(static_cast<int>(lane), 0)) return "Drag fixture placement failed";
+        const int moving = i.model.selectedClip();
+        const double length = i.model.clip(moving)->length;
+        impl_->refresh();
+        // Grab two beats into the clip and drag it four beats right: grab-relative means it
+        // moves by four, not so that its left edge lands under the cursor.
+        const auto grab = juce::Point<float>{static_cast<float>(2 * i.canvas.beatWidth),
+                                             static_cast<float>(lane * i.canvas.laneHeight + 8)};
+        const auto target = juce::Point<float>{grab.x + static_cast<float>(4 * i.canvas.beatWidth), grab.y};
+        i.canvas.tool = Canvas::Tool::paint;
+        i.canvas.mouseDown(playlistEvent(i.canvas, grab, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseDrag(playlistEvent(i.canvas, target, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseUp(playlistEvent(i.canvas, target, juce::ModifierKeys::leftButtonModifier));
+        const auto* moved = i.model.clip(moving);
+        if (moved == nullptr) return "Dragging in Paint mode withdrew the dragged clip";
+        if (moved->length != length) return "Dragging the clip body trimmed it";
+        if (std::abs(moved->beat - 4.0) > 1e-9) return "Clip drag was not grab-relative";
+        perform(ShellAction::undo);
+        if (i.model.clip(moving) == nullptr || i.model.clip(moving)->beat != 0.0)
+            return "Clip drag was not one undoable step";
+
+        // A drag onto another lane's occupied span is refused wholesale: the clip stays
+        // where it was instead of half-moving or vanishing.
+        perform(ShellAction::demo);
+        const int refused = i.model.tracks()[0].clips.front().id;
+        const double refusedBeat = i.model.clip(refused)->beat;
+        const auto from = juce::Point<float>{static_cast<float>(1 * i.canvas.beatWidth),
+                                             static_cast<float>(i.canvas.laneHeight / 2)};
+        const auto onto = juce::Point<float>{from.x, static_cast<float>(i.canvas.laneHeight * 1.5F)};
+        i.canvas.tool = Canvas::Tool::select;
+        i.canvas.mouseDown(playlistEvent(i.canvas, from, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseDrag(playlistEvent(i.canvas, onto, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseUp(playlistEvent(i.canvas, onto, juce::ModifierKeys::leftButtonModifier));
+        if (i.model.clip(refused) == nullptr || i.model.clip(refused)->beat != refusedBeat
+            || i.model.clipLane(refused) != 0)
+            return "A drag onto an occupied span moved the clip anyway";
+    }
     perform(ShellAction::demo);
     return {};
 }

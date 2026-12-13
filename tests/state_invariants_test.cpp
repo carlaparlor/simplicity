@@ -30,6 +30,12 @@ bool consistent(const Workspace& w) {
     }
     for (const auto& track : w.tracks()) {
         if (track.clips.size() > 64) return false;
+        // One clip per span: the playlist draws and hit-tests by position, so an overlap
+        // would be an invisible, unclickable clip. Every placement rule enforces this.
+        for (std::size_t a = 0; a < track.clips.size(); ++a)
+            for (std::size_t b = a + 1; b < track.clips.size(); ++b)
+                if (track.clips[a].beat < track.clips[b].beat + track.clips[b].length
+                    && track.clips[b].beat < track.clips[a].beat + track.clips[a].length) return false;
         for (const auto& clip : track.clips) {
             if (!clips.insert(clip.id).second) return false;
             if (sources.count(clip.pattern) == 0) return false; // No dangling source.
@@ -133,20 +139,57 @@ void transportRespectsPatternMode() {
 void paintSelectsTheLastPlacedClip() {
     Workspace w; // Demo state: sources 1-4 exist without an empty-document reset.
     CHECK(w.addTrack("Lane"));
-    CHECK(w.selectPattern(1));
-    CHECK(w.paintPattern(0, {0, 4, 8}));
+    CHECK(w.addTrack("Lane 2"));
+    CHECK(w.selectPattern(1)); // Four beats long, so a stroke repeats every four beats.
+    const auto lane = w.tracks().size() - 2;
+    CHECK(w.paintPattern(static_cast<int>(lane), {0, 4, 8}));
     CHECK(w.clip(w.selectedClip()) != nullptr);
-    CHECK(w.selectedClip() == w.tracks()[0].clips.back().id);
-    // The GUI's paint gesture sends a whole stroke in one atomic call, in either drag
-    // direction; the model must accept both spans and keep each to one undo step.
-    const auto before = w.tracks()[1].clips.size();
-    CHECK(w.paintPattern(1, {4.0, 8.0, 12.0, 16.0, 20.0}));
-    CHECK(w.tracks()[1].clips.size() == before + 5);
+    CHECK(w.selectedClip() == w.tracks()[lane].clips.back().id);
+    // A lane holds one clip per span: painting over an existing clip is refused, not
+    // stacked, and a stroke is all-or-nothing so a partial overlap adds nothing.
+    const auto occupied = w.tracks()[lane].clips.size();
+    CHECK(!w.paintPattern(static_cast<int>(lane), {0}));
+    CHECK(w.tracks()[lane].clips.size() == occupied);
+    const auto otherLane = w.tracks().size() - 1;
+    const auto before = w.tracks()[otherLane].clips.size();
+    CHECK(w.paintPattern(static_cast<int>(otherLane), {4.0, 8.0, 12.0, 16.0, 20.0}));
+    CHECK(w.tracks()[otherLane].clips.size() == before + 5);
     CHECK(w.undo());
-    CHECK(w.tracks()[1].clips.size() == before); // One atomic stroke, one undo step.
-    const auto reverseBefore = w.tracks()[2].clips.size();
-    CHECK(w.paintPattern(2, {20.0, 16.0, 12.0, 8.0, 4.0})); // Right-to-left order is equivalent.
-    CHECK(w.tracks()[2].clips.size() == reverseBefore + 5);
+    CHECK(w.tracks()[otherLane].clips.size() == before); // One atomic stroke, one undo step.
+    const auto reverseBefore = w.tracks()[otherLane].clips.size();
+    CHECK(w.paintPattern(static_cast<int>(otherLane), {20.0, 16.0, 12.0, 8.0, 4.0})); // Reverse order, same span.
+    CHECK(w.tracks()[otherLane].clips.size() == reverseBefore + 5);
+}
+
+void aLaneNeverHoldsTwoClipsAtOnce() {
+    // The invariant the playlist renderer and hit-testing depend on, through every entry
+    // point including the ones the toolbar uses.
+    auto overlapsIn = [](const Workspace& w, int lane) {
+        const auto& clips = w.tracks()[static_cast<std::size_t>(lane)].clips;
+        for (std::size_t a = 0; a < clips.size(); ++a)
+            for (std::size_t b = a + 1; b < clips.size(); ++b)
+                if (clips[a].beat < clips[b].beat + clips[b].length
+                    && clips[b].beat < clips[a].beat + clips[a].length) return true;
+        return false;
+    };
+    Workspace w;
+    for (int lane = 0; lane < static_cast<int>(w.tracks().size()); ++lane) CHECK(!overlapsIn(w, lane));
+    // Placing, painting and cloning into occupied space are refused.
+    CHECK(!w.placePattern(0, 8));
+    CHECK(!w.paintPattern(0, {0, 8}));
+    const int existing = w.tracks()[0].clips.front().id;
+    CHECK(!w.clonePlacement(existing, 0, 8));
+    // Moving a clip onto a neighbour within its own lane is refused; across lanes the
+    // arriving clip wins and the occupant is withdrawn, never stacked underneath.
+    CHECK(!w.moveClipTo(existing, 0, 4));
+    const auto victim = w.tracks()[2].clips.front();
+    CHECK(w.moveClipTo(existing, 2, victim.beat));
+    CHECK(w.clip(victim.id) == nullptr);
+    for (int lane = 0; lane < static_cast<int>(w.tracks().size()); ++lane) CHECK(!overlapsIn(w, lane));
+    // Growing a clip into a neighbour is refused; the toolbar's add/duplicate find space.
+    CHECK(!w.resizeClip(existing, 64));
+    for (int n = 0; n < 8; ++n) { w.selectTrack(0); w.addClip(); }
+    for (int lane = 0; lane < static_cast<int>(w.tracks().size()); ++lane) CHECK(!overlapsIn(w, lane));
 }
 
 void copyNamesStayWithinLimit() {
@@ -229,6 +272,7 @@ int main() {
     undoMemoryBound();
     transportRespectsPatternMode();
     paintSelectsTheLastPlacedClip();
+    aLaneNeverHoldsTwoClipsAtOnce();
     copyNamesStayWithinLimit();
     faderGestureCostsOneUndoStep();
     gesturesNeverNestAndUndoCancels();

@@ -149,8 +149,16 @@ bool Workspace::addClip() {
     if (!hasTrack()) return false;
     auto& clips = state_.tracks[static_cast<std::size_t>(state_.selectedTrack)].clips;
     if (clips.size() >= 64) return false;
-    remember(); const double beat = std::clamp(snapped(position_, grid), 0.0, duration - 4);
-    state_.selectedClip = state_.nextId++;
+    // The toolbutton path shares the playlist's rule: one clip per span, so ask for
+    // free space instead of stacking on whatever is at the playhead.
+    const auto lane = state_.selectedTrack;
+    double beat = std::clamp(snapped(position_, grid), 0.0, duration - 4);
+    if (!spanIsFree(lane, beat, 4)) {
+        const auto free = nearestFreeSpan(lane, beat, 4);
+        if (!free) return false;
+        beat = *free;
+    }
+    remember(); state_.selectedClip = state_.nextId++;
     if (state_.activePattern == 0) {
         state_.patterns.push_back({state_.nextPattern++,384,0,"Pattern 1",{}});
         state_.activePattern = state_.patterns.back().id;
@@ -167,7 +175,12 @@ bool Workspace::duplicateClip() {
     if (!found || !hasTrack()) return false;
     auto& clips = state_.tracks[static_cast<std::size_t>(state_.selectedTrack)].clips;
     if (clips.size() >= 64) return false;
-    auto copy = *found; copy.beat = std::min(copy.beat + copy.length, duration - copy.length);
+    auto copy = *found;
+    // Duplicate goes immediately after the clip; if that span is taken (or past the end),
+    // fall back to the nearest free span rather than overlapping a neighbour.
+    auto target = nearestFreeSpan(state_.selectedTrack, found->beat + found->length, copy.length);
+    if (!target) return false;
+    copy.beat = *target;
     remember(); copy.id = state_.nextId++; state_.selectedClip = copy.id; clips.push_back(std::move(copy)); return true;
 }
 bool Workspace::removeClip() {

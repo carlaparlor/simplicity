@@ -5,7 +5,8 @@ JUCE-independent, in-memory workspace sketch state: track/clip selection, rename
 mute/solo/levels, add/delete/duplicate/move, grid snap, tempo, bounded undo/redo
 and visual transport. This is not an audio graph or a persistence/session format.
 Limits: 24 tracks, 64 clips/track, 16 bars of 4/4, tempo 40–240, level -60 to +6 dB,
-48-byte names and 64 undo states. Clips may overlap and reference actual note
+48-byte names and 64 undo states. **A lane holds at most one clip at any instant**, and
+clips reference actual note
 sources; no audio buffers, devices or MIDI I/O exist.
 Undo/redo history is bounded by depth **and** by approximate bytes
 (`Workspace::maxUndoBytes`, 32 MiB): the oldest steps are discarded first, so a
@@ -48,6 +49,24 @@ All three run on Windows Debug/Release and under internal ASan/UBSan/coverage.
 Future real session/command services should replace sketch state behind explicit
 adapters, not make UI components audio-thread owners. No project save or stable
 serialized format is promised. Do not interpret sketch levels as engine gain.
+
+**One clip per span.** Every operation that puts a clip somewhere (`paintPattern`,
+`placePattern`, `clonePlacement`, `moveClipTo`, `resizeClip`, `sliceClip`, `addClip`,
+`duplicateClip`) resolves overlap rather than allowing it:
+
+- placing, painting, cloning, growing or slicing into an occupied span is **refused**
+  (a paint stroke skips an occupied step, so it stays idempotent in either direction);
+- a **cross-lane move** onto an occupied span withdraws the clips it lands on — the clip
+  being dragged always wins — so a drag never leaves a hidden clip underneath;
+- `addClip`/`duplicateClip` (the toolbar paths) look for the nearest free span with
+  `nearestFreeSpan()` and refuse when the lane is full.
+
+This is why `spanIsFree()`/`clipLane()`/`clipCount()` are public: they are the vocabulary
+the rule is expressed in, and the tests assert it through them. Consequences worth
+knowing: the demo lanes are packed 16 beats wide, so placements must go where there is
+room, and the 64-clips-per-lane ceiling is only reachable with short clips. The
+randomized invariant test (`state_invariants_test`) checks the no-overlap rule after
+every one of its 250 operations per session.
 
 There is exactly one clip-movement API (`moveClipTo`). A second, untested `moveClip`
 overload was removed because it disagreed with `moveClipTo` about snapping and
