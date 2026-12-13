@@ -631,9 +631,9 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         juce::Point<int>{static_cast<int>(*freeBeat * i.canvas.beatWidth),
                          static_cast<int>(dropLane * i.canvas.laneHeight + i.canvas.laneHeight / 2)}};
     if (!canvas->isInterestedInDragSource(drop)) return "Playlist rejected a valid pattern drag";
-    const auto before = i.model.clipCount(dropLane);
+    const auto droppedBefore = i.model.clipCount(dropLane);
     canvas->itemDropped(drop);
-    if (i.model.clipCount(dropLane) != before + 1) return "Pattern drop did not place a clip";
+    if (i.model.clipCount(dropLane) != droppedBefore + 1) return "Pattern drop did not place a clip";
     if (i.model.activePattern() != source) return "Pattern drop did not select the source";
     juce::DragAndDropTarget::SourceDetails outside{
         juce::String(patternDragPrefix) + juce::String(source), playlist,
@@ -654,7 +654,7 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         if (!i.model.addTrack("Collision lane")) return "Track creation failed";
         const auto lane = i.model.tracks().size() - 1;
         const int source2 = i.model.patterns().front().id;
-        const int sourceLength = static_cast<int>(i.model.pattern(source2)->length) / Workspace::ticksPerBeat;
+        const int collisionLength = static_cast<int>(i.model.pattern(source2)->length) / Workspace::ticksPerBeat;
         if (!i.model.placePattern(static_cast<int>(lane), 0)) return "First placement failed";
         const auto count = i.model.tracks()[lane].clips.size();
         juce::DragAndDropTarget::SourceDetails overlap{
@@ -662,7 +662,7 @@ juce::String WorkspaceView::runPlaylistContractTest() {
             {static_cast<int>(i.canvas.beatWidth), static_cast<int>(lane * i.canvas.laneHeight + 8)}};
         canvas->itemDropped(overlap);
         if (i.model.tracks()[lane].clips.size() != count) return "A drop stacked a second clip on an occupied span";
-        if (sourceLength < 1) return "Unexpected source length";
+        if (collisionLength < 1) return "Unexpected source length";
     }
 
     // A click (press and release without movement) selects the lane and creates nothing,
