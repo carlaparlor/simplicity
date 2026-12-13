@@ -31,8 +31,10 @@ quietly contradicted by a new workflow. Nothing about licensing or signing is re
 
 Renders the release body from `docs/changes/`. It understands both record title styles
 in this repository (`# NNNN — Title` with a `Date:` line, and `# Title — YYYY-MM-DD`),
-takes the Request and Known-limitations sections, caps each line so the page stays
-readable, and refuses to publish when there are zero records. Every release ends with
+takes the Request and Known-limitations sections, unwraps list bullets so a bulleted
+limitations section does not print a stray `-`, ignores `#` comments inside fenced code
+blocks, caps each line so the page stays readable, and refuses to publish when there
+are zero records. Every release ends with
 a fixed limits block: unsigned build (SmartScreen may warn or block), commercial
 JUCE/font rights unresolved, editing-shell scope, Windows x64 only.
 
@@ -42,6 +44,8 @@ JUCE/font rights unresolved, editing-shell scope, Windows x64 only.
 - `verify` (default `contents: read`): tag/version check, tagged commit must be an
   ancestor of `origin/main` **and** its subject must begin `Merge pull request #`, then
   `plan` finds the run. A direct push to `main` or a tag on a PR head fails.
+- Both jobs grant `actions: read` explicitly, because they query workflow runs and
+  artifacts; only `publish` additionally gets `contents: write`.
 - `publish` (`contents: write`, the only write permission): `windows-2022`, downloads
   the `Simplicity-Windows-x64-development` artifact **from that run** with
   `download-artifact` (`run-id`), re-verifies checksums locally, renders the notes and
@@ -73,13 +77,13 @@ Run in this Linux analysis environment. The workflow itself was **not** executed
 GitHub here; only its YAML structure and the Python gates were exercised.
 
 - `python3 tools/check_architecture.py` — **passed** (including change evidence).
-- `python3 -m unittest discover -s tests -p 'test_*.py'` — **95 passed**
-  (66 before; +29 in `tests/test_release_policy.py`).
+- `python3 -m unittest discover -s tests -p 'test_*.py'` — **97 passed**
+  (66 before; +31 in `tests/test_release_policy.py`).
 - `tools/check_release.py tag --tag v0.1.0` — matched the project version.
 - `tools/check_release.py plan` against the real `main` merge commit
   `5d9feb0…` — selected run `40457537858` (run 41); a bogus SHA failed closed.
-- `tools/render_release_notes.py` — rendered 10 change records with the mandatory
-  limits block.
+- `tools/render_release_notes.py` — rendered 11 change records with the mandatory
+  limits block; the bulleted-limitations path was checked after the fix.
 
 ## Known limitations / not verified here
 
