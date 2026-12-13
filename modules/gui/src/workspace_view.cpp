@@ -618,20 +618,29 @@ juce::String WorkspaceView::runPlaylistContractTest() {
     impl_->refresh();
     const auto lanes = i.model.tracks().size();
     const int source = i.model.patterns().front().id;
+    // Demo lane 0 is packed, so a drop there is legitimately refused now. Drop into an
+    // empty lane the check makes itself, at a beat the model confirms is free.
+    if (!i.model.addTrack("Drop lane")) return "Track creation failed";
+    impl_->refresh();
+    const int dropLane = static_cast<int>(i.model.tracks().size()) - 1;
+    const double sourceLength = static_cast<double>(i.model.pattern(source)->length) / Workspace::ticksPerBeat;
+    const auto freeBeat = i.model.nearestFreeSpan(dropLane, 8, sourceLength);
+    if (!freeBeat) return "No free span for the drop fixture";
     juce::DragAndDropTarget::SourceDetails drop{
         juce::String(patternDragPrefix) + juce::String(source), playlist,
-        juce::Point<int>{static_cast<int>(8 * i.canvas.beatWidth), static_cast<int>(i.canvas.laneHeight / 2)}};
+        juce::Point<int>{static_cast<int>(*freeBeat * i.canvas.beatWidth),
+                         static_cast<int>(dropLane * i.canvas.laneHeight + i.canvas.laneHeight / 2)}};
     if (!canvas->isInterestedInDragSource(drop)) return "Playlist rejected a valid pattern drag";
-    const auto before = i.model.tracks().front().clips.size();
+    const auto before = i.model.clipCount(dropLane);
     canvas->itemDropped(drop);
-    if (i.model.tracks().front().clips.size() != before + 1) return "Pattern drop did not place a clip";
+    if (i.model.clipCount(dropLane) != before + 1) return "Pattern drop did not place a clip";
     if (i.model.activePattern() != source) return "Pattern drop did not select the source";
     juce::DragAndDropTarget::SourceDetails outside{
         juce::String(patternDragPrefix) + juce::String(source), playlist,
         juce::Point<int>{8, static_cast<int>((lanes + 3) * i.canvas.laneHeight)}};
-    const auto beforeOutside = i.model.tracks().front().clips.size();
+    const auto beforeOutside = i.model.clipCount(dropLane);
     canvas->itemDropped(outside);
-    if (i.model.tracks().front().clips.size() != beforeOutside) return "Out-of-range drop mutated the playlist";
+    if (i.model.clipCount(dropLane) != beforeOutside) return "Out-of-range drop mutated the playlist";
     juce::DragAndDropTarget::SourceDetails wrong{"not-a-pattern", playlist, {8, 8}};
     if (canvas->isInterestedInDragSource(wrong)) return "Playlist accepted an unrelated drag";
     juce::DragAndDropTarget::SourceDetails missing{
