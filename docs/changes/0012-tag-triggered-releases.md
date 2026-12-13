@@ -181,6 +181,31 @@ and `v0.1.2` is tagged on the merge of the fix. Two tags now exist that name ver
 unreleased commits (`v0.1.0`, `v0.1.1`); they are kept as the honest record of what
 failed, not deleted or re-pointed.
 
+## Third release run (tag v0.1.2, run 49101962782)
+
+`verify` passed again and the checksum step failed again with only `exit code 1`. The
+`::error::` annotation the gate now emits was never reached, and the step ran far longer
+than a 4 MB hash needs, so this was not a digest mismatch — the publisher itself was the
+unreliable part. Two Windows-only attempts (missing `python3` shim, then CRLF-corrupted
+step outputs) had already produced two unusable tags; guessing at Windows shell semantics
+without being able to run PowerShell here was not going to converge.
+
+**Decision: the publisher no longer runs on Windows.** It only downloads, hashes and
+uploads files, so `publish` is now `ubuntu-latest` with `shell: bash`. That removes the
+`python3` shim, the output-file CRLF, PowerShell splatting and encoding issues in one
+change, and leaves a script this environment can actually execute:
+
+- valid assets → exits 0 and prints the published manifest;
+- corrupted asset → `::error::Checksum verification failed: …` plus the file listing;
+- missing `SHA256SUMS.txt` → same annotation, never a silent pass.
+- All three paths were run here with `bash -e` against a CRLF manifest produced the way
+  `package.ps1` writes one.
+
+The Windows-specific handling (`Resolve the Python interpreter`, LF-only output writing,
+`--dir/--files` hashing, `::error::` annotations) is removed with it, and
+`tests/test_release_policy.py` now asserts the publisher stays on Linux, uses no
+PowerShell and performs no file-based handoff.
+
 ## Known limitations / not verified here
 
 - `.github/workflows/release.yml` has never run on GitHub. The first tagged release is

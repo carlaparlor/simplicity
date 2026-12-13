@@ -98,7 +98,10 @@ jobs:
   publish:
     name: Publish Windows release assets
     needs: [verify]
-    runs-on: windows-2022
+    # Linux, deliberately: publishing only downloads, hashes and uploads files. Running it
+    # on windows-2022 added a `python3` shim problem, CRLF-corrupted outputs, PowerShell
+    # splatting and encoding traps, none of which had anything to do with the product.
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
@@ -116,68 +119,37 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.verify.outputs.run-id }}
-      # Windows runners have no `python3` shim, so resolve the interpreter the same way
-      # setup.ps1 does rather than assuming a POSIX-style command name.
-      - name: Resolve the Python interpreter
-        id: python
-        shell: pwsh
-        run: |
-          $found = $null
-          foreach ($candidate in @(@('py.exe', '-3'), @('python.exe'), @('python3.exe'))) {
-            $name = $candidate[0]
-            $prefix = @($candidate | Select-Object -Skip 1)
-            $command = Get-Command $name -ErrorAction SilentlyContinue
-            if (-not $command) { continue }
-            $probe = $prefix + @('-c', 'import sys; print(sys.executable); sys.exit(0 if sys.version_info >= (3,9) else 1)')
-            try { $output = & $command.Source @probe 2>$null } catch { continue }
-            if ($LASTEXITCODE -eq 0 -and $output) {
-              $exe = [string]($output | Select-Object -Last 1)
-              $flags = ($prefix -join ' ')
-              break
-            }
-          }
-          if (-not $exe) { throw 'Python 3.9+ was not found on this runner.' }
-          Write-Host "Using Python: $exe $flags"
-          # Write LF-only UTF-8 without a BOM. PowerShell's own redirection and
-          # Add-Content use CRLF, which leaves a trailing CR on every value read back
-          # from the output file and makes the interpreter path unrunnable.
-          $utf8 = New-Object System.Text.UTF8Encoding $false
-          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "exe=$exe`nargs=$flags`n", $utf8)
       - name: Verify the downloaded asset checksums
-        shell: pwsh
-        env:
-          PY_EXE: ${{ steps.python.outputs.exe }}
-          PY_ARGS: ${{ steps.python.outputs.args }}
+        shell: bash
         run: |
-          $exe = "$env:PY_EXE".Trim()
-          $flags = @("$env:PY_ARGS".Trim() -split '\s+' | Where-Object { $_ })
-          if (-not $exe) { throw 'Python interpreter was not resolved.' }
-          $sums = 'build/packages/SHA256SUMS.txt'
-          if (-not (Test-Path -LiteralPath $sums)) { throw "Missing release asset: $sums" }
-          # Python hashes the files itself: no JSON handoff for a shell to mangle.
-          & $exe @flags tools/check_release.py checksums --sums $sums --dir build/packages `
-            --files Simplicity-Setup.exe Simplicity-Portable.zip
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host '--- Published checksums ---'
-            Get-Content -LiteralPath $sums
-            throw "The downloaded assets do not match $sums."
-          }
+          set -uo pipefail
+          fail() { echo "::error::Checksum verification failed: $1"; exit 1; }
+          sums=build/packages/SHA256SUMS.txt
+          if [ ! -f "$sums" ]; then
+            echo "::group::Downloaded artifact contents"
+            find build/packages -maxdepth 3 | sort
+            echo "::endgroup::"
+            fail "missing release asset $sums"
+          fi
+          echo "--- published SHA256SUMS.txt ---"
+          cat "$sums"
+          if ! python3 tools/check_release.py checksums --sums "$sums" --dir build/packages \
+               --files Simplicity-Setup.exe Simplicity-Portable.zip; then
+            echo "::group::Downloaded artifact contents"
+            ls -l build/packages
+            echo "::endgroup::"
+            fail "the downloaded assets do not match $sums"
+          fi
+          echo "Assets match the checksums published by the gated Quality run."
       - name: Render release notes
-        shell: pwsh
-        env:
-          PY_EXE: ${{ steps.python.outputs.exe }}
-          PY_ARGS: ${{ steps.python.outputs.args }}
+        shell: bash
         run: |
-          $exe = "$env:PY_EXE".Trim()
-          $flags = @("$env:PY_ARGS".Trim() -split '\s+' | Where-Object { $_ })
-          if (-not $exe) { throw 'Python interpreter was not resolved.' }
-          & $exe @flags tools/render_release_notes.py `
-            --tag "${{ needs.verify.outputs.tag }}" `
-            --version "${{ needs.verify.outputs.version }}" `
-            --sha "${{ needs.verify.outputs.sha }}" `
-            --run-url "${{ needs.verify.outputs.run-url }}" `
+          python3 tools/render_release_notes.py \
+            --tag "${{ needs.verify.outputs.tag }}" \
+            --version "${{ needs.verify.outputs.version }}" \
+            --sha "${{ needs.verify.outputs.sha }}" \
+            --run-url "${{ needs.verify.outputs.run-url }}" \
             --output release-notes.md
-          if ($LASTEXITCODE -ne 0) { throw 'Release notes could not be rendered.' }
       - name: Create the GitHub release
         shell: bash
         env:

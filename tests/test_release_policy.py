@@ -194,30 +194,25 @@ class WorkflowContractTests(unittest.TestCase):
         # Both jobs call the Actions API (runs + artifacts), so reads must be granted.
         self.assertEqual(self.text.count("actions: read"), 3, "top level and both jobs")
 
-    def test_windows_job_never_assumes_a_posix_python_name(self):
-        publish = self.text.split("publish:")[1]
-        self.assertIn("Get-Command $name", publish)
-        self.assertIn("py.exe", publish)
-        self.assertIn("python.exe", publish)
-        self.assertIn("& $exe @flags tools/check_release.py checksums", publish)
-        self.assertIn("& $exe @flags tools/render_release_notes.py", publish)
-        # `@(expr)` is not splatting: it would pass the flags array as one argument.
-        self.assertNotIn("$python[0] @(", publish)
-        # Values read back from $GITHUB_OUTPUT must not keep a CRLF line ending, or the
-        # interpreter path is unrunnable; written LF-only and trimmed on read.
-        self.assertIn("[IO.File]::AppendAllText($env:GITHUB_OUTPUT", publish)
-        self.assertIn('$env:PY_EXE".Trim()', publish)
-        for line in publish.splitlines():
-            with self.subTest(line=line.strip()):
-                self.assertNotIn("python3 ", line, "windows-2022 has no python3 shim")
+    def test_publishing_runs_on_linux_without_shell_handoffs(self):
+        # Publishing only downloads, hashes and uploads. Running it on Windows added a
+        # python3-shim problem, CRLF-corrupted outputs and PowerShell splatting traps.
+        publish = self.text.split("  publish:")[1]
+        self.assertIn("runs-on: ubuntu-latest", publish)
+        self.assertNotIn("runs-on: windows", publish)
+        self.assertNotIn("shell: pwsh", publish)
+        self.assertNotIn("pwsh", publish)
+        self.assertNotIn("PYTHON", publish)
+        # The gate hashes the downloaded files itself; no JSON or encoding handoff.
+        self.assertIn("--dir build/packages", publish)
+        self.assertIn("--files Simplicity-Setup.exe Simplicity-Portable.zip", publish)
+        self.assertNotIn("expected.json", publish)
 
-    def test_checksums_are_hashed_without_a_shell_json_handoff(self):
-        # PowerShell writing JSON for Python to parse was the fragile step; the gate
-        # hashes the downloaded files itself instead.
-        self.assertIn("--dir build/packages", self.text)
-        self.assertIn("--files Simplicity-Setup.exe Simplicity-Portable.zip", self.text)
-        self.assertNotIn("expected.json", self.text)
-        self.assertNotIn("ConvertTo-Json", self.text)
+    def test_checksum_failures_are_annotated_with_their_cause(self):
+        publish = self.text.split("  publish:")[1]
+        self.assertIn("::error::Checksum verification failed:", publish)
+        self.assertIn("cat \"$sums\"", publish)       # the published manifest is shown
+        self.assertIn("::group::Downloaded artifact contents", publish)
 
     def test_reuses_the_verified_run_instead_of_rebuilding(self):
         self.assertIn("run-id: ${{ needs.verify.outputs.run-id }}", self.text)
