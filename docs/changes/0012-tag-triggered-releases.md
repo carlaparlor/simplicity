@@ -209,6 +209,43 @@ The Windows-specific handling (`Resolve the Python interpreter`, LF-only output 
 `tests/test_release_policy.py` now asserts the publisher stays on Linux, uses no
 PowerShell and performs no file-based handoff.
 
+## The release that shipped (tag v0.1.3, run 49103859440)
+
+Every step succeeded, end to end, on real infrastructure:
+
+- `verify`: tag/version match, `Merge pull request #16` merge commit on `main`, and the
+  `Quality` push run `49102930228` (run 55) selected for that SHA.
+- `publish` (`ubuntu-latest`): artifact downloaded from that run, checksums verified, notes
+  rendered, release created.
+- Published: <https://github.com/carlaparlor/simplicity/releases/tag/v0.1.3> — `target`
+  `236e2e5d…` (the merge commit), assets `Simplicity-Setup.exe` (3,217,808 B),
+  `Simplicity-Portable.zip` (1,835,807 B) and `SHA256SUMS.txt` (179 B), authored by
+  `github-actions[bot]`, not a draft or prerelease.
+- GitHub's own recorded asset digests are present for every asset
+  (`sha256:883b6397…` Setup, `sha256:12850d5…` Portable, `sha256:433147c…` sums), so a
+  downloader can check both the manifest and the platform-reported digest.
+- The published notes open with the commit and the Required-gates run they came from, and
+  close with the mandatory unsigned/SmartScreen, unresolved-rights, editing-shell and
+  Windows-x64-only limits.
+
+`v0.1.0`, `v0.1.1` and `v0.1.2` remain on record as tags of verified commits whose release
+jobs failed. Only `v0.1.3` has a release.
+
+## What the four attempts cost and taught
+
+1. `v0.1.0` — `python3` does not exist on `windows-2022`.
+2. `v0.1.1` — PowerShell's CRLF line endings corrupted an output value read back from
+   `$GITHUB_OUTPUT`.
+3. `v0.1.2` — the checksum step failed with only "exit code 1" and never reached the new
+   `::error::` annotation; the step took far longer than hashing 5 MB needs.
+4. `v0.1.3` — Linux publisher; all steps green on the first try.
+
+The durable lesson: a workflow that only moves bytes belongs on the shell this project can
+execute and test locally. Every Windows-shell step here was unverifiable from the
+development environment, and each one cost a version. Two further rules are now enforced by
+tests: the publisher stays on `ubuntu-latest` without PowerShell, and a tag can never be
+moved to fix a broken publisher — the fix is always a new version.
+
 ## Known limitations / not verified here
 
 - `.github/workflows/release.yml` has never run on GitHub. The first tagged release is
