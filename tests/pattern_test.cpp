@@ -103,54 +103,54 @@ int main(){
         // The demo lanes are packed, so start from an empty lane and prove the packed
         // ones are seen as occupied (that is the whole point of the query).
         CHECK(q.addTrack("Empty"));
-        const int free=static_cast<int>(q.tracks().size())-1;
+        const int emptyLane=static_cast<int>(q.tracks().size())-1;
         CHECK(!q.spanIsFree(0,0,16)); // Demo lane 0 holds 0..16.
         CHECK(!q.spanIsFree(-1,0,4));CHECK(!q.spanIsFree(999,0,4));
-        CHECK(!q.spanIsFree(free,nan,4));CHECK(!q.spanIsFree(free,0,nan));
-        CHECK(!q.spanIsFree(free,0,0));CHECK(!q.spanIsFree(free,-1,4));
-        CHECK(!q.spanIsFree(free,Workspace::duration-1,4)); // Past the end.
-        CHECK(q.spanIsFree(free,0,4));
+        CHECK(!q.spanIsFree(emptyLane,nan,4));CHECK(!q.spanIsFree(emptyLane,0,nan));
+        CHECK(!q.spanIsFree(emptyLane,0,0));CHECK(!q.spanIsFree(emptyLane,-1,4));
+        CHECK(!q.spanIsFree(emptyLane,Workspace::duration-1,4)); // Past the end.
+        CHECK(q.spanIsFree(emptyLane,0,4));
         CHECK(q.clipLane(0)==-1);CHECK(q.clipCount(-1)==0);CHECK(q.clipCount(999)==0);
         CHECK(!q.nearestFreeSpan(-1,0,4));CHECK(!q.nearestFreeSpan(999,0,4));
-        CHECK(!q.nearestFreeSpan(free,nan,4));CHECK(!q.nearestFreeSpan(free,0,nan));
-        CHECK(!q.nearestFreeSpan(free,0,0));CHECK(!q.nearestFreeSpan(free,0,Workspace::duration+1));
-        CHECK(q.nearestFreeSpan(free,0,4).has_value());
+        CHECK(!q.nearestFreeSpan(emptyLane,nan,4));CHECK(!q.nearestFreeSpan(emptyLane,0,nan));
+        CHECK(!q.nearestFreeSpan(emptyLane,0,0));CHECK(!q.nearestFreeSpan(emptyLane,0,Workspace::duration+1));
+        CHECK(q.nearestFreeSpan(emptyLane,0,4).has_value());
         // A span exactly at the end fits; one beat more does not.
-        CHECK(q.spanIsFree(free,Workspace::duration-4,4));
-        CHECK(!q.spanIsFree(free,Workspace::duration-4,5));
+        CHECK(q.spanIsFree(emptyLane,Workspace::duration-4,4));
+        CHECK(!q.spanIsFree(emptyLane,Workspace::duration-4,5));
         // ignoreId lets a clip grow within its own space.
         CHECK(q.selectPattern(1));
-        CHECK(q.placePattern(free,0));
+        CHECK(q.placePattern(emptyLane,0));
         const int own=q.selectedClip();
-        CHECK(!q.spanIsFree(free,0,8));
-        CHECK(q.spanIsFree(free,0,8,own));
+        CHECK(!q.spanIsFree(emptyLane,0,8));
+        CHECK(q.spanIsFree(emptyLane,0,8,own));
     }
     // nearestFreeSpan prefers the closer start, and on a tie the later one.
     {
         Workspace q;
         CHECK(q.addTrack("Free"));
-        const int lane=static_cast<int>(q.tracks().size())-1;
+        const int freeLane=static_cast<int>(q.tracks().size())-1;
         CHECK(q.selectPattern(1)); // Four beats.
         q.grid=0; // Exact beats, so the candidates are predictable.
-        CHECK(q.placePattern(lane,16));
+        CHECK(q.placePattern(freeLane,16));
         // 0..12 is free, 20..64 is free. Asking at 16 (occupied) ties   12 and 20: the
         // later start wins, matching "arrive later in the timeline".
-        const auto tie=q.nearestFreeSpan(lane,16,4);
+        const auto tie=q.nearestFreeSpan(freeLane,16,4);
         CHECK(tie && *tie==20.0);
         // Closer on the left wins.
-        const auto left=q.nearestFreeSpan(lane,13,4);
+        const auto left=q.nearestFreeSpan(freeLane,13,4);
         CHECK(left && *left==12.0);
         // Filling the lane makes it genuinely unavailable.
-        for(double at=0;at+4<=Workspace::duration;at+=4) q.placePattern(lane,at);
-        CHECK(q.clipCount(lane)==16);
-        CHECK(!q.nearestFreeSpan(lane,0,4));
-        CHECK(!q.placePattern(lane,0));
+        for(double at=0;at+4<=Workspace::duration;at+=4) q.placePattern(freeLane,at);
+        CHECK(q.clipCount(freeLane)==16);
+        CHECK(!q.nearestFreeSpan(freeLane,0,4));
+        CHECK(!q.placePattern(freeLane,0));
     }
     // Reaching the per-lane clip ceiling needs short clips, and the copy paths honour it.
     {
         Workspace q;
         CHECK(q.addTrack("Packed"));
-        const int lane=static_cast<int>(q.tracks().size())-1;
+        const int packedLane=static_cast<int>(q.tracks().size())-1;
         CHECK(q.selectPattern(2)); // 0.75 beats: one sixteenth-triplet-ish step.
         // Use a one-beat source so 64 of them fill the lane exactly.
         CHECK(q.addPattern("Beat",1));
@@ -158,11 +158,11 @@ int main(){
         if(q.pattern(beat)) {
             CHECK(q.selectPattern(beat));
             q.grid=0;
-            for(int i=0;i<64;++i) CHECK(q.placePattern(lane,static_cast<double>(i)));
-            CHECK(q.clipCount(lane)==64);
-            CHECK(!q.paintPattern(lane,{0}));          // Ceiling, no room.
-            const auto first=q.tracks()[lane].clips.front().id;
-            CHECK(!q.clonePlacement(first,lane,0));    // Ceiling on the copy path.
+            for(int i=0;i<64;++i) CHECK(q.placePattern(packedLane,static_cast<double>(i)));
+            CHECK(q.clipCount(packedLane)==64);
+            CHECK(!q.paintPattern(packedLane,{0}));   // Ceiling, no room.
+            const auto first=q.tracks()[packedLane].clips.front().id;
+            CHECK(!q.clonePlacement(first,packedLane,0)); // Ceiling on the copy path.
         }
     }
     // Move a clip from the new lane onto lane 0: the arriving clip wins, the occupant goes.
