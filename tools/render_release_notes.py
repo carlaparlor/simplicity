@@ -61,7 +61,14 @@ def sections(markdown: str):
     """Yield (heading, body lines) for each `##` section, in document order."""
     heading: str | None = None
     body: list[str] = []
+    in_fence = False
     for line in markdown.splitlines()[1:]:
+        # A fence hides '#' comments (CMake, shell) that would otherwise read as headings.
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         if line.startswith("## "):
             if heading is not None:
                 yield heading, body
@@ -83,10 +90,14 @@ def notes_body(records: list[tuple[int, Path]]) -> str:
         # Keep each record to its request/scope and limitations; implementation detail
         # belongs in the repository, not in a download page.
         found = False
-        for heading, body in sections(text):
+        for heading, raw_body in sections(text):
             if not heading.lower().startswith(REQUEST):
                 continue
-            text_line = " ".join(body)
+            # Unwrap markdown list bullets before summarising, so a bulleted
+            # limitations section does not leak a bare "- " prefix onto the page.
+            text_line = " ".join(
+                re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line) for line in raw_body
+            )
             sentence = re.split(r"(?<=[.!?])\s", text_line, maxsplit=1)[0]
             if len(sentence.split()) > SUMMARY_WORDS:
                 sentence = " ".join(sentence.split()[:SUMMARY_WORDS]) + " …"

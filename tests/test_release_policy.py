@@ -132,6 +132,23 @@ class ReleaseNoteTests(unittest.TestCase):
         self.assertIn("Beta is partial.", body)
         self.assertNotIn("Internal detail", body)
 
+    def test_bulleted_limits_keep_their_words_without_the_marker(self):
+        (self.directory / "0003-gamma.md").write_text(
+            "# 0003 — Gamma work\n\n## Request / bounded scope\nAdd gamma.\n\n"
+            "## Known limitations\n\n- Gamma needs a reboot.\n- Gamma is slow.\n")
+        body = notes.notes_body(notes.available_records(self.directory))
+        self.assertIn("**Known limitations**: Gamma needs a reboot.", body)
+        self.assertNotIn("**: - ", body)
+
+    def test_code_fence_comments_are_not_headings(self):
+        (self.directory / "0004-delta.md").write_text(
+            "# 0004 — Delta work\n\n## Request\nAdd delta.\n\n## Scope plan\n"
+            "```cmake\n# Not a heading\nadd_test(NAME x COMMAND x)\n```\n"
+            "## Request follow-up\nStill delta.\n")
+        body = notes.notes_body(notes.available_records(self.directory))
+        self.assertIn("Add delta.", body)
+        self.assertNotIn("Not a heading", body)
+
     def test_notes_always_state_the_real_limits(self):
         text = notes.render("v1.2.3", "1.2.3", SHA, "https://example.invalid/runs/1",
                            notes.available_records(self.directory))
