@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(simplicity VERSION 0.1.0 LANGUAGES C CXX)
+project(simplicity VERSION 0.1.1 LANGUAGES C CXX)
 option(SIMPLICITY_ANALYSIS_ONLY "Allow unsupported hosts for internal analysis; no product packaging" OFF)
 if(NOT WIN32 AND NOT SIMPLICITY_ANALYSIS_ONLY)
   message(FATAL_ERROR "Simplicity supports Windows only. On Windows run setup.cmd. Internal tooling may opt into SIMPLICITY_ANALYSIS_ONLY.")

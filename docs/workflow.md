@@ -75,9 +75,9 @@ To release:
 ```sh
 # On main, after the PR merged and Required gates passed:
 git switch main && git pull --ff-only
-git tag v0.1.0 <merge-commit>     # tag must equal project(simplicity VERSION ...)
-git push origin v0.1.0            # triggers the Release workflow
-gh run watch                     # then: gh release view v0.1.0
+git tag v0.1.1 <merge-commit>     # tag must equal project(simplicity VERSION ...)
+git push origin v0.1.1            # triggers the Release workflow
+gh run watch                     # then: gh release view v0.1.1
 ```
 
 The release job fails closed unless all of these hold:
