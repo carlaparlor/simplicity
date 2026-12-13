@@ -22,7 +22,18 @@ Look-and-feel lifetime covers all child components. No audio callback exists her
 ## Interaction contracts
 
 - **Paint** repeats the active source in either drag direction from the mouse-down
-  anchor, so a right-to-left stroke paints the same span as a left-to-right one.
+  anchor, so a right-to-left stroke paints the same span as a left-to-right one. A
+  stroke only exists once the pointer has moved 4 px: a plain click in Draw/Paint
+  selects the lane and creates nothing, so nothing is left behind by a stray click.
+- **Clip drag is grab-relative**: the clip keeps its offset under the cursor instead of
+  snapping its left edge to the pointer, and dragging works in *every* tool — Paint mode
+  no longer swallows clip drags. The body always moves; only the explicit 6 px right
+  edge trims, and the cursor changes there (`LeftRightResizeCursor`) instead of trimming
+  silently. A move onto an occupied span is refused and the clip stays put.
+- **Hit targets** are the drawn clip grown by 2 px horizontally, so short clips remain
+  clickable; hovering outlines the clip and shows the trim handle.
+- **Playhead** is a bright 1 px core over a dark 1 px shadow, so it stays visible over
+  both the lane background and a clip's own contrast marks.
 - **Pattern drag-and-drop** uses the single constant `WorkspaceView::patternDragPrefix`
   (`"pattern:<id>"`) on both sides. The playlist rejects unrelated descriptions, ids
   that no longer exist, and drops outside the lanes without mutating anything.

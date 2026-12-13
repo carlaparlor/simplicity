@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,7 +60,21 @@ public:
     bool resizeClip(int id, double beats);
     bool sliceClip(int id, double beat);
     bool toggleClipMute(int id);
+    // A lane holds at most one clip at any instant. Every operation that places, moves,
+    // clones, resizes or slices resolves the overlap by withdrawing the arriving clip
+    // (never the clip that was already there), so a drag can never stack clips and the
+    // renderer never has to choose which of two clips at the same span to show.
     bool moveClipTo(int id, int lane, double beat, bool useSnap = true);
+    // True when `id` (0 for "a new clip") could sit at beat..beat+length in `lane`.
+    [[nodiscard]] bool spanIsFree(int lane, double beat, double length, int ignoreId = 0) const noexcept;
+    // Total clips in one lane, for callers that enforce their own ceilings.
+    [[nodiscard]] std::size_t clipCount(int lane) const noexcept;
+    // Lane holding `id`, or -1. Internal bookkeeping made public because the overlap
+    // rules above are expressed in terms of it (and tests assert those rules).
+    [[nodiscard]] int clipLane(int id) const noexcept;
+    // Nearest span of `length` beats in `lane` that holds no clip, searching outward from
+    // `beat` (ties prefer the later start). Absent when the lane has no room left.
+    [[nodiscard]] std::optional<double> nearestFreeSpan(int lane, double beat, double length) const noexcept;
     bool patternMode{}; // Visual transport only, not undo state.
     void deselectClip() noexcept { state_.selectedClip = 0; }
     Workspace();

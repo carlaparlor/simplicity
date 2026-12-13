@@ -31,8 +31,12 @@ button/fader gradients, fader caps and pan knobs provide depth without fake mate
   including source repeats and trimmed/sliced offsets; empty sources have no notes.
 - **Editing:** draw/paint/select/delete/mute/slice/zoom tools; move clips across lanes,
   drag the right edge to trim, Shift-drag linked copies, Alt-drag bypasses movement
-  snap. Paint places source-length repeats in one undo step. Right-click removes a
+  snap. Paint places source-length repeats in one undo step, and a click without
+  movement never creates a clip. Moving is grab-relative, so the clip stays under the
+  cursor, and clip drags work in every tool (including Paint). Right-click removes a
   clip. Double-click opens its piano roll. Source edits propagate to linked clips.
+  **A lane holds one clip per span:** an occupied span refuses a placement, and moving a
+  clip onto another one withdraws the clip underneath (the dragged clip wins).
 - **Channel rack:** four MIDI editing slots (Kick/Snare/Hat/Synth), sixteenth-note
   step toggles. Slots are not hosted instruments and are independent of playlist
   lanes. **Piano:** choose a slot, draw a note with dragged duration; drag an existing

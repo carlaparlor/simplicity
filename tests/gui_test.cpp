@@ -164,11 +164,23 @@ int main(int argc, char** argv) {
         juce::FileOutputStream stream(output); CHECK(stream.openedOk());
         CHECK(juce::PNGImageFormat().writeImageToStream(image, stream));
     }
-    // Paint gestures, pattern drag-and-drop and out-of-range drops are exercised
-    // through the public playlist contract, not private widget internals.
-    // Interactivity checks run after the screenshot so the render stays canonical.
+    // Paint gestures, pattern drag-and-drop, out-of-range drops, occupied-span refusal,
+    // click-without-drag and grab-relative dragging are all exercised through the public
+    // playlist contract, not private widget internals. Interactivity checks run after the
+    // screenshot so the render stays canonical.
     const auto playlistError = view.runPlaylistContractTest();
     if (playlistError.isNotEmpty()) { std::cerr << playlistError << '\n'; return 1; }
+    // The model invariant the playlist rendering depends on: no lane may ever hold two
+    // clips at the same span, whatever sequence of gestures the contract test performed.
+    for (const auto& track : view.workspace().tracks()) {
+        for (std::size_t x = 0; x < track.clips.size(); ++x)
+            for (std::size_t y = x + 1; y < track.clips.size(); ++y)
+                if (track.clips[x].beat < track.clips[y].beat + track.clips[y].length
+                    && track.clips[y].beat < track.clips[x].beat + track.clips[x].length) {
+                    std::cerr << "Lane holds two clips at one span after the playlist contract\n";
+                    return 1;
+                }
+    }
     const auto ids = view.interactiveControlIds();
     for (const auto& id : {view.playlistID, "pattern-card-1", "add-track", "add-clip", "duplicate",
                            "remove", "new-pattern", "clone-pattern", "unique-pattern",

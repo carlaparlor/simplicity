@@ -1,4 +1,5 @@
 #include <simplicity/workspace.h>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include "test_support.h"
@@ -27,11 +28,41 @@ int main() {
     // One movement API only: the old dead moveClip() was removed so callers cannot
     // pick between two disagreeing snapping/clamping contracts.
     CHECK(!w.moveClipTo(first, 0, nan)); CHECK(!w.moveClipTo(first, -1, 3)); CHECK(!w.moveClipTo(first, 99, 3));
-    CHECK(w.moveClipTo(first, 0, 3.2)); CHECK(w.clip(first)->beat == 3); CHECK(w.moveClipTo(first, 0, -99)); CHECK(w.clip(first)->beat == 0);
-    CHECK(w.moveClipTo(first, 0, 1000)); CHECK(w.clip(first)->beat == 48); CHECK(w.duplicateClip());
-    CHECK(w.clip(w.selectedClip())->beat == 48); CHECK(w.removeClip()); CHECK(!w.removeClip());
+    // A lane holds one clip per span. Demo lanes are packed 16 beats wide, so a same-lane
+    // move must first have room; snapping and clamping still apply in that free space.
+    CHECK(!w.moveClipTo(first, 0, 3.2)); CHECK(w.clip(first)->beat == 0); // Would enter clip 2.
+    CHECK(w.resizeClip(first, 4)); CHECK(w.clip(first)->length == 4);      // Shrinking is always allowed.
+    CHECK(w.moveClipTo(first, 0, 3.2)); CHECK(w.clip(first)->beat == 3);  // snapped(3.2, 1.0)
+    CHECK(w.moveClipTo(first, 0, 0.6)); CHECK(w.clip(first)->beat == 1);  // snapped(0.6, 1.0)
+    CHECK(w.moveClipTo(first, 0, -99)); CHECK(w.clip(first)->beat == 0);
+    // Beat snapping means the last 4-beat-wide free slot is 60..63; 60 already holds the
+    // lane's fourth clip, so the clamp lands on occupied ground and is refused.
+    CHECK(!w.moveClipTo(first, 0, 1000)); CHECK(w.clip(first)->beat == 0);
+    CHECK(w.resizeClip(first, 8)); CHECK(w.clip(first)->length == 8);  // 8..15 is free.
+    CHECK(!w.resizeClip(first, 20)); CHECK(w.clip(first)->length == 8); // Would enter clip 2 at beat 16.
+    CHECK(w.resizeClip(first, 4)); CHECK(w.clip(first)->length == 4);
+    // A cross-lane move onto occupied space withdraws the clip underneath, never the
+    // dragged one: the clip the user is moving always wins.
+    const auto occupiedBy = w.tracks()[1].clips.front();
+    CHECK(w.moveClipTo(first, 1, occupiedBy.beat));
+    CHECK(w.clip(first) != nullptr); CHECK(w.clipLane(first) == 1); CHECK(w.clip(first)->beat == occupiedBy.beat);
+    CHECK(w.clip(occupiedBy.id) == nullptr); // The old occupant was removed, not stacked under.
+    CHECK(std::none_of(w.tracks()[1].clips.begin(), w.tracks()[1].clips.end(), [&](const auto& c) {
+        return c.id != first && c.beat < w.clip(first)->beat + w.clip(first)->length
+            && w.clip(first)->beat < c.beat + c.length; })); // No overlap anywhere in the lane.
+    // Duplicate lands immediately after the source; the lane there is free (16..20),
+    // so no falling back to a distant span is needed.
+    CHECK(w.duplicateClip());
+    CHECK(w.clip(w.selectedClip())->beat == 20); CHECK(w.clip(w.selectedClip())->length == 4);
+    CHECK(w.removeClip()); CHECK(!w.removeClip());
     CHECK(w.selectClip(w.tracks()[3].clips[0].id)); CHECK(w.selectedTrack() == 3);
-    CHECK(w.seek(63)); CHECK(w.addClip()); CHECK(w.clip(w.selectedClip())->beat == 60); CHECK(w.clip(w.selectedClip())->length == 4);
+    // The toolbar adds at the playhead, but lane 3 is full, so it asks for the nearest
+    // free span instead of stacking a fifth clip on top of the fourth.
+    CHECK(w.seek(60)); CHECK(w.addClip());
+    CHECK(w.clip(w.selectedClip())->length == 4);
+    // It really did find free space (ignoring the clip it just created).
+    CHECK(w.spanIsFree(3, w.clip(w.selectedClip())->beat, 4, w.selectedClip()));
+    CHECK(w.clipCount(3) == 3); // One slot was retired by the cross-lane move above.
     CHECK(!w.seek(nan)); CHECK(w.seek(-1)); CHECK(w.position() == 0); CHECK(w.seek(100)); CHECK(w.position() == 64);
     w.advance(1); CHECK(w.position() == 64); // stopped
     w.togglePlay(); CHECK(w.playing()); CHECK(w.position() == 0);
@@ -46,10 +77,15 @@ int main() {
     CHECK(!w.addTrack("")); CHECK(!w.addTrack(" ")); CHECK(!w.addTrack(std::string(49, 'x')));
     CHECK(w.addTrack("New")); CHECK(w.selectedTrack() == 0); CHECK(w.addClip()); const int newClip = w.selectedClip();
     CHECK(w.selectTrack(0)); CHECK(w.selectedClip() == 0); CHECK(w.selectClip(newClip));
-    for (int i = 1; i < 64; ++i) CHECK(w.addClip());
-    CHECK(!w.addClip()); CHECK(!w.duplicateClip());
+    // One clip per span means the 64-clip ceiling is reached with one-beat clips, not by
+    // stacking: the 4-beat clip at 0 plus 60 ticks fills the 64-beat lane exactly.
+    CHECK(w.addPattern("Tick", 1)); CHECK(w.selectPattern(w.activePattern()));
+    for (int beat = 4; beat < 64; ++beat) CHECK(w.placePattern(0, beat));
+    CHECK(w.clipCount(0) == 61); // 0..4 plus 60 one-beat ticks; the lane is exactly full.
+    CHECK(!w.placePattern(0, 0)); CHECK(!w.paintPattern(0, {0, 32})); // Occupied spans are refused.
+    CHECK(!w.addClip()); CHECK(!w.duplicateClip()); // No free span left in the lane.
     CHECK(w.removeTrack()); CHECK(w.tracks().empty()); CHECK(w.selectedTrack() == -1);
-    CHECK(w.undo()); CHECK(w.tracks().size() == 1); CHECK(w.tracks()[0].clips.size() == 64); CHECK(w.redo());
+    CHECK(w.undo()); CHECK(w.tracks().size() == 1); CHECK(w.tracks()[0].clips.size() == 61); CHECK(w.redo());
     for (int i = 0; i < Workspace::maxTracks; ++i) CHECK(w.addTrack("Lane " + std::to_string(i)));
     CHECK(!w.addTrack("Overflow")); CHECK(w.selectTrack(0)); CHECK(w.removeTrack()); CHECK(w.selectedTrack() == 22);
     CHECK(w.undo()); CHECK(w.canRedo()); CHECK(w.setTitle("Branch history")); CHECK(!w.canRedo());
