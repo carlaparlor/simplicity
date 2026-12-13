@@ -25,6 +25,7 @@ class PolicyFixture(unittest.TestCase):
         shutil.copy(ROOT / "AGENTS.md", self.root)
         shutil.copy(ROOT / "setup.cmd", self.root)
         shutil.copy(ROOT / "CMakePresets.json", self.root)
+        shutil.copy(ROOT / "CONTRIBUTING.md", self.root)
 
     def write(self, name, text):
         path = self.root / name

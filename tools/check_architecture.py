@@ -228,6 +228,29 @@ def validate(root: Path) -> list[str]:
             for fragment in fragments:
                 if fragment not in text:
                     errors.append(f"Windows setup contract missing in {filename}: {fragment}")
+        # Releases are tag-only and verification-only (ADR 0008). These witnesses stop
+        # the publisher from becoming an unverified, rebuild-based or force-moving path.
+        release_file = root / ".github/workflows/release.yml"
+        if not release_file.is_file():
+            errors.append("Release workflow missing: .github/workflows/release.yml")
+        else:
+            release = release_file.read_text()
+            release_header = release.split("jobs:")[0]
+            for fragment in ("'v*'", "workflow_dispatch:", "contents: write",
+                             "repos/${{ github.repository }}/actions/workflows/quality.yml/runs?head_sha=",
+                             "name: Simplicity-Windows-x64-development",
+                             "merge-base --is-ancestor", "gh release create"):
+                if fragment not in release:
+                    errors.append(f"Release workflow contract missing: {fragment}")
+            if "permissions:\n  contents: read" not in release_header:
+                errors.append("Release workflow default permission must be contents: read")
+            if release.count("contents: write") != 1:
+                errors.append("Only the publish job may have contents: write")
+            if "setup.cmd" in release:
+                errors.append("Release must reuse the verified run's artifact, not rebuild")
+            for forbidden in ("--clobber", "gh release delete", "git push --force"):
+                if forbidden in release:
+                    errors.append(f"Releases are immutable; workflows must not use {forbidden}")
         presets = json.loads((root / "CMakePresets.json").read_text())
         windows = next(p for p in presets["configurePresets"] if p["name"] == "windows")
         if (windows["architecture"] != "x64" or windows["generator"] != "Visual Studio 17 2022"
@@ -270,9 +293,21 @@ def validate(root: Path) -> list[str]:
         readme = (root / "README.md").read_text()
         if "server setup and the current permission limitation" not in readme:
             errors.append("README must keep the branch-protection limitation disclosure")
-        for doc in ("AGENTS.md", "docs/workflow.md", ".github/pull_request_template.md"):
+        for doc in ("AGENTS.md", "docs/workflow.md", ".github/pull_request_template.md",
+                    "CONTRIBUTING.md", "tools/check_release.py", "tools/render_release_notes.py",
+                    "tests/test_release_policy.py"):
             if not (root / doc).is_file():
                 errors.append(f"Workflow contract missing: {doc}")
+        # The release decision itself is a contract: documentation may only claim
+        # releases are automated when the tag workflow and its ADR exist.
+        readme_state = (root / "README.md").read_text()
+        if "No public releases are automatically published" in readme_state and release_file.is_file():
+            errors.append("README still claims releases are not automated while release.yml exists")
+        if "/releases" not in readme_state:
+            errors.append("README must point at the Releases page for tagged previews")
+        adr = root / "docs/adr/0008-tag-triggered-verified-releases.md"
+        if not adr.is_file() or "tag is a request" not in adr.read_text():
+            errors.append("Release policy requires ADR 0008 (tag is a request, not an authority)")
         cmake = (root / "CMakeLists.txt").read_text()
         for name in modules:
             if f"add_subdirectory(modules/{name})" not in cmake:

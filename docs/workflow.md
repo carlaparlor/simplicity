@@ -61,6 +61,40 @@ compiler or runtime setup for end users. The developer entry point is setup.cmd.
 PRs must pass the actual Windows setup command, Debug/Release tests and a packaging
 job that installs, reinstalls, launches and uninstalls the generated installer and
 checks portable execution. Installer/portable artifacts appear on successful main
-runs; publishing a public release is deliberately not automated until the owner's
-commercial JUCE licensing/distribution decision is confirmed. Signing is also
-pending; do not promise a frictionless SmartScreen experience without it.
+runs. Signing is still pending; do not promise a frictionless SmartScreen experience.
+
+## Releasing (tag after merge)
+
+The owner's decision on 2026-12-13 is that merged, gate-passing builds **are**
+published as GitHub Releases, and only in that way. `.github/workflows/release.yml`
+is the only publisher and it never builds anything: it reuses the binaries that
+`Required gates` already installed, launched and uninstalled (ADR 0008).
+
+To release:
+
+```sh
+# On main, after the PR merged and Required gates passed:
+git switch main && git pull --ff-only
+git tag v0.1.0 <merge-commit>     # tag must equal project(simplicity VERSION ...)
+git push origin v0.1.0            # triggers the Release workflow
+gh run watch                     # then: gh release view v0.1.0
+```
+
+The release job fails closed unless all of these hold:
+
+- the tag is `vMAJOR.MINOR.PATCH` and equals the version in the root `CMakeLists.txt`
+  (bump the version in a merged PR before tagging — never retag);
+- the tagged commit is on `main` **and** its subject is `Merge pull request #…`, so
+  the code is exactly what a reviewed PR delivered;
+- a successful `Quality` **push** run exists for that exact commit (a pull-request
+  run never qualifies — it built the contributor's branch);
+- the downloaded `SHA256SUMS.txt` matches the downloaded assets, and both expected
+  assets are present;
+- the release for that tag does not already exist and is never force-moved.
+
+Release notes are generated from `docs/changes/` by
+`tools/render_release_notes.py` and always include the unsigned-build,
+unresolved-licensing, editing-shell and Windows-x64-only limits. Publishing a
+release is **not** a claim that commercial JUCE/font rights are settled: the notes
+say the opposite. Do not enable code signing, a paid distribution channel or an
+auto-updater without a separate owner decision.
