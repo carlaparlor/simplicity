@@ -80,6 +80,14 @@ try {
     Write-Host 'Native GUI shell ready. Audio/recording/project saving are not implemented yet.'
     exit 0
 } catch {
+    # Surface CTest's own verdict, not just the last 30 output lines: a failing test prints
+    # its details well above the summary, and CI annotations truncate.
+    $testLog = if ($root) { Join-Path $root 'build\windows\Testing\Temporary\LastTest.log' } else { '' }
+    if ($testLog -and (Test-Path -LiteralPath $testLog)) {
+        $failing = Select-String -LiteralPath $testLog -Pattern 'Test Failed|FAIL|assert|CHECK' -Context 0,6 |
+            Select-Object -First 40 | ForEach-Object { $_.Line, $_.Context.PostContext }
+        $failing | ForEach-Object { Write-Host $_ }
+    }
     Write-Host "SETUP FAILED: $($_.Exception.Message)" -ForegroundColor Red
     if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host ("::error::SETUP FAILED: " + $_.Exception.Message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')) }
     Write-Host 'Fix the reported prerequisite and re-run setup.cmd. Troubleshooting: docs/windows-setup.md'
