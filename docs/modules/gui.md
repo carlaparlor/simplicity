@@ -31,7 +31,10 @@ Look-and-feel lifetime covers all child components. No audio callback exists her
 - Interactive surfaces expose stable component IDs (`WorkspaceView::playlistID`,
   `patternCardIdPrefix`, `new-pattern`, `time-zoom-bar`, ...); the GUI tests look them
   up through `WorkspaceView::interactiveControlIds()` and `runPlaylistContractTest()`
-  instead of private class internals. Prefer extending those public helpers over
+  instead of private class internals. `interactiveControlIds()` returns the ID of
+  **every** named component, not only buttons, because the playlist and the
+  horizontal/vertical zoom grips are plain components; `gui_controls_and_render` fails
+  on any documented ID that is missing. Prefer extending those public helpers over
   reaching into `Impl` from a test.
 
 ## Tests

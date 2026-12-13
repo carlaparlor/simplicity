@@ -173,11 +173,10 @@ int main(int argc, char** argv) {
     for (const auto& id : {view.playlistID, "pattern-card-1", "add-track", "add-clip", "duplicate",
                            "remove", "new-pattern", "clone-pattern", "unique-pattern",
                            "delete-pattern", "time-zoom-bar", "vertical-zoom-grip"}) {
-        // Every interactive surface must stay reachable by its documented ID.
+        // Every interactive surface must stay reachable by its documented ID, including
+        // the plain-component ones (playlist, zoom grips) that are not buttons.
         const juce::String wanted(id);
-        const bool found = wanted == juce::String(view.playlistID) || wanted == "pattern-card-1"
-                        || ids.count(wanted) > 0;
-        if (!found) { std::cerr << "Missing control id: " << id << '\n'; return 1; }
+        if (ids.count(wanted) == 0) { std::cerr << "Missing control id: " << id << '\n'; return 1; }
     }
     // The mixer must consume exactly one undo step per fader gesture, not one per step.
     view.perform(ShellAction::demo);

@@ -42,6 +42,9 @@ honest-boundary rules: no audio, no saving, no fabricated capability.
   public constants on `WorkspaceView`; `PatternPanel` and the playlist target use them.
 - New public test surface: `interactiveControlIds()` and `runPlaylistContractTest()`
   (paint both directions, accepted/rejected drops, one-undo-step fader drag).
+  `interactiveControlIds()` returns every named component, not only buttons; the
+  playlist and both zoom grips are plain components, and the first CI run of the GUI
+  test failed with `Missing control id: time-zoom-bar` until the collector was fixed.
 - Fader and pan now use the shell gesture API.
 
 **Policy (`tools/check_architecture.py`, ADR 0007)**

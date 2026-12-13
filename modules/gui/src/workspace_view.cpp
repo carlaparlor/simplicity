@@ -460,10 +460,12 @@ juce::MouseEvent playlistEvent(juce::Component& target, juce::Point<float> posit
 } // namespace
 
 std::set<juce::String> WorkspaceView::interactiveControlIds() const {
+    // Every interactive surface carries a stable component ID, not only buttons: the
+    // zoom grips and the playlist are plain components, and filtering on Button made
+    // them unreachable to the GUI contract test.
     std::set<juce::String> ids;
     std::function<void(juce::Component&)> visit = [&](juce::Component& component) {
-        if (auto* button = dynamic_cast<juce::Button*>(&component))
-            if (button->getComponentID().isNotEmpty()) ids.insert(button->getComponentID());
+        if (component.getComponentID().isNotEmpty()) ids.insert(component.getComponentID());
         for (int n = 0; n < component.getNumChildComponents(); ++n) visit(*component.getChildComponent(n));
     };
     visit(const_cast<WorkspaceView&>(*this));

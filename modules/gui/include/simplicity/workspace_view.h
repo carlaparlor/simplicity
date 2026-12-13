@@ -24,6 +24,8 @@ public:
     // contract rather than private class layout.
     static constexpr const char* playlistID = "playlist";
     static constexpr const char* patternCardIdPrefix = "pattern-card-";
+    // Every component ID (not just buttons) reachable from this view, so tests can
+    // assert that each documented interactive surface still exists.
     [[nodiscard]] std::set<juce::String> interactiveControlIds() const;
     // Exercises the playlist surface directly (paint gesture, pattern drop) and
     // returns an error message, or empty on success. Message-thread only.

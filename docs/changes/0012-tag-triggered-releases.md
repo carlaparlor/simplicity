@@ -85,6 +85,23 @@ GitHub here; only its YAML structure and the Python gates were exercised.
 - `tools/render_release_notes.py` — rendered 11 change records with the mandatory
   limits block; the bulleted-limitations path was checked after the fix.
 
+## First CI run of this branch (PR #11)
+
+`Required gates` failed, which is exactly what it is for:
+
+- `Windows x64 (Debug)` and `Windows x64 (Release)` failed in `setup.cmd`'s ctest step
+  with `gui_controls_and_render` → `Missing control id: time-zoom-bar`. Root cause was in
+  the previous round's code, not the release work: `WorkspaceView::interactiveControlIds()`
+  collected IDs only from `juce::Button`, and the playlist and both zoom grips are plain
+  components, so they were unreachable by design. The collector now returns every named
+  component and `gui_controls_and_render` asserts every documented ID outright (it
+  previously short-circuited three of them, which hid the filter). Documented in
+  `docs/modules/gui.md` and `docs/changes/0011-…`.
+- The other jobs passed: `Architecture and workflow policy`, `Internal analysis — ASan
+  and UBSan`, `Internal analysis — first-party coverage`.
+- `actions/upload-artifact` and `actions/checkout` still target Node.js 20, which GitHub
+  warns about (forced onto Node 24). Not changed here; it needs a pinned-version bump.
+
 ## Known limitations / not verified here
 
 - `.github/workflows/release.yml` has never run on GitHub. The first tagged release is
