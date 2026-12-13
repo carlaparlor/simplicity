@@ -156,6 +156,28 @@ version is bumped to **0.1.1** and the first real release is `v0.1.1` on the mer
 commit of the fix. Version bumps are part of the merge, so the tag and the code it
 names always agree.
 
+## Second release run (tag v0.1.1, run 49099275077)
+
+`verify` passed again; `publish` got past interpreter discovery and failed in the checksum
+gate. The step reported only "exit code 1", with no reason, and the downloaded log was not
+reachable. Two defects were behind that:
+
+- **Values read back from `$GITHUB_OUTPUT` carried a CR.** The resolved interpreter was
+  written through PowerShell's redirection/`Add-Content`, which ends lines with CRLF, so
+  the command became `& "…\python.exe\r"` — an unrunnable path, exit 1, no message.
+  The interpreter and its flags are now written with `[IO.File]::AppendAllText` as LF-only
+  UTF-8 without a BOM, read back as `$env:PY_EXE`/`$env:PY_ARGS` and `.Trim()`-ed.
+- **A shell no longer hands JSON to the gate.** `checksums` grew `--dir`/`--files` and
+  hashes the downloaded assets itself, removing the PowerShell `ConvertTo-Json` file that
+  could be BOM-prefixed or use CRLF. `--expected` stays for fixtures.
+- A failing gate now prints `::error::` annotations, so the reason appears on the run
+  summary even when logs cannot be downloaded. A mismatch also prints the published
+  `SHA256SUMS.txt`.
+
+Because the workflow only reads the tag's commit, the corrected workflow can be
+re-dispatched for the same tag (`workflow_dispatch` with `tag=v0.1.1`); no second
+version bump is needed for a fix that changes nothing about the artifact.
+
 ## Known limitations / not verified here
 
 - `.github/workflows/release.yml` has never run on GitHub. The first tagged release is

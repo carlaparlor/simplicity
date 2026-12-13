@@ -203,13 +203,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("& $exe @flags tools/render_release_notes.py", publish)
         # `@(expr)` is not splatting: it would pass the flags array as one argument.
         self.assertNotIn("$python[0] @(", publish)
+        # Values read back from $GITHUB_OUTPUT must not keep a CRLF line ending, or the
+        # interpreter path is unrunnable; written LF-only and trimmed on read.
+        self.assertIn("[IO.File]::AppendAllText($env:GITHUB_OUTPUT", publish)
+        self.assertIn('$env:PY_EXE".Trim()', publish)
         for line in publish.splitlines():
             with self.subTest(line=line.strip()):
                 self.assertNotIn("python3 ", line, "windows-2022 has no python3 shim")
 
-    def test_checksum_manifest_is_read_as_ascii_on_windows(self):
-        self.assertIn("ConvertTo-Json -Compress | Set-Content -LiteralPath expected.json -Encoding ascii",
-                      self.text)
+    def test_checksums_are_hashed_without_a_shell_json_handoff(self):
+        # PowerShell writing JSON for Python to parse was the fragile step; the gate
+        # hashes the downloaded files itself instead.
+        self.assertIn("--dir build/packages", self.text)
+        self.assertIn("--files Simplicity-Setup.exe Simplicity-Portable.zip", self.text)
+        self.assertNotIn("expected.json", self.text)
+        self.assertNotIn("ConvertTo-Json", self.text)
 
     def test_reuses_the_verified_run_instead_of_rebuilding(self):
         self.assertIn("run-id: ${{ needs.verify.outputs.run-id }}", self.text)

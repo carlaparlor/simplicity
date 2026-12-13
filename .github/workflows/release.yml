@@ -131,35 +131,32 @@ jobs:
             $probe = $prefix + @('-c', 'import sys; print(sys.executable); sys.exit(0 if sys.version_info >= (3,9) else 1)')
             try { $output = & $command.Source @probe 2>$null } catch { continue }
             if ($LASTEXITCODE -eq 0 -and $output) {
-              $found = @($prefix + @([string]($output | Select-Object -Last 1)))
+              $exe = [string]($output | Select-Object -Last 1)
+              $flags = ($prefix -join ' ')
               break
             }
           }
-          if (-not $found) { throw 'Python 3.9+ was not found on this runner.' }
-          Write-Host "Using Python: $($found -join ' ')"
-          # Multi-line output so the command name and any flags keep their own words.
-          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Value @(
-            'python<<RELEASE_PYTHON', ($found -join "`n"), 'RELEASE_PYTHON')
+          if (-not $exe) { throw 'Python 3.9+ was not found on this runner.' }
+          Write-Host "Using Python: $exe $flags"
+          # Write LF-only UTF-8 without a BOM. PowerShell's own redirection and
+          # Add-Content use CRLF, which leaves a trailing CR on every value read back
+          # from the output file and makes the interpreter path unrunnable.
+          $utf8 = New-Object System.Text.UTF8Encoding $false
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "exe=$exe`nargs=$flags`n", $utf8)
       - name: Verify the downloaded asset checksums
         shell: pwsh
         env:
-          PYTHON: ${{ steps.python.outputs.python }}
+          PY_EXE: ${{ steps.python.outputs.exe }}
+          PY_ARGS: ${{ steps.python.outputs.args }}
         run: |
-          $python = @($env:PYTHON -split "`n" | Where-Object { $_ })
-          if (-not $python) { throw 'Python interpreter was not resolved.' }
-          $exe = $python[0]
-          $flags = @($python | Select-Object -Skip 1)
-          $expected = @{}
-          foreach ($name in @('Simplicity-Setup.exe', 'Simplicity-Portable.zip')) {
-            $file = Join-Path 'build/packages' $name
-            if (-not (Test-Path -LiteralPath $file)) { throw "Missing release asset: $name" }
-            $expected[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
+          $exe = "$env:PY_EXE".Trim()
+          $flags = @("$env:PY_ARGS".Trim() -split '\s+' | Where-Object { $_ })
+          if (-not $exe) { throw 'Python interpreter was not resolved.' }
           $sums = 'build/packages/SHA256SUMS.txt'
           if (-not (Test-Path -LiteralPath $sums)) { throw "Missing release asset: $sums" }
-          # ASCII, not utf8: Windows PowerShell 5.1 would write a BOM that breaks json.
-          $expected | ConvertTo-Json -Compress | Set-Content -LiteralPath expected.json -Encoding ascii
-          & $exe @flags tools/check_release.py checksums --sums $sums --expected expected.json
+          # Python hashes the files itself: no JSON handoff for a shell to mangle.
+          & $exe @flags tools/check_release.py checksums --sums $sums --dir build/packages `
+            --files Simplicity-Setup.exe Simplicity-Portable.zip
           if ($LASTEXITCODE -ne 0) {
             Write-Host '--- Published checksums ---'
             Get-Content -LiteralPath $sums
@@ -168,12 +165,12 @@ jobs:
       - name: Render release notes
         shell: pwsh
         env:
-          PYTHON: ${{ steps.python.outputs.python }}
+          PY_EXE: ${{ steps.python.outputs.exe }}
+          PY_ARGS: ${{ steps.python.outputs.args }}
         run: |
-          $python = @($env:PYTHON -split "`n" | Where-Object { $_ })
-          if (-not $python) { throw 'Python interpreter was not resolved.' }
-          $exe = $python[0]
-          $flags = @($python | Select-Object -Skip 1)
+          $exe = "$env:PY_EXE".Trim()
+          $flags = @("$env:PY_ARGS".Trim() -split '\s+' | Where-Object { $_ })
+          if (-not $exe) { throw 'Python interpreter was not resolved.' }
           & $exe @flags tools/render_release_notes.py `
             --tag "${{ needs.verify.outputs.tag }}" `
             --version "${{ needs.verify.outputs.version }}" `
