@@ -74,30 +74,43 @@ happened to come first. The rule is now stated once and enforced everywhere:
 
 ## Verification (actual results)
 
-Run here on Linux; the GUI itself cannot be compiled in this environment (no JUCE toolchain).
-
-- `python3 tools/check_architecture.py` — **passed**.
+- `python3 tools/check_architecture.py` and `--base origin/main` — **passed**.
 - `workspace_test`, `pattern_test`, `state_invariants_test` built with
-  `-Wall -Wextra -Wpedantic -Werror` and run — **all passed**.
-- The same three under `-fsanitize=address,undefined` with
-  `ASAN_OPTIONS=detect_leaks=1` — **all passed**.
-- `state_invariants_test` passes with the overlap invariant asserted after each of its
-  30 000 operations.
-- The new `runPlaylistContractTest` scenarios were replayed against the model alone in a
-  scratch harness (mouse geometry reproduced as model calls): occupied-span drop refused,
-  grab-relative move by the drag distance, one undo step, refused drag leaves the clip in
-  its lane.
+  `-Wall -Wextra -Wpedantic -Wshadow -Werror` and run — **all passed**; the same three
+  pass locally under `-fsanitize=address,undefined` with leak detection.
+- `state_invariants_test` asserts the no-overlap rule after each of its 30 000 operations.
+- **Full CI on the PR head is green**, including the checks that actually exercise the
+  GUI on Windows: `Windows x64 (Debug)`, `Windows x64 (Release)` (which run
+  `gui_controls_and_render`, `gui_application` and the JUCE adapter test), the ASan/UBSan
+  job, the 95 %/90 % coverage gate, and the installer job.
+
+### Defects this round found in my own first attempt
+
+Worth recording, because the first push looked finished and was not:
+
+- A `mouseMove` handler landed inside `ResizeGrip` instead of the canvas — the panel
+  splitter does not have a `hit()`, so the module did not compile.
+- The canvas passed `model.grid` to `Workspace::snapped()` as if it were a step, but it is
+  the snap *width* in beats (4, 0.5, 0.25, 0 = off). Strokes and slices divided by the
+  grid instead of quantising to it, and trimming snapped the duration delta rather than
+  the resulting edge. One `snapAt()` helper now states the rule.
+- The 4 px stroke threshold read `MouseEvent::getDistanceFromDragStart()`, which a
+  synthetic or re-based event reports as zero, so the strokes the contract test drives
+  were silently discarded. The press point is now recorded in `mouseDown`.
+- Several tests kept assuming the demo's packed lanes leave room to drop on: a drop at
+  beat 8 in lane 0, and a 24-clip-cap fixture, both now derived from the model instead.
+- MSVC caught three things GCC did not: two C4456 shadowed locals and two C4365/C4244
+  narrowing conversions.
 
 ## Known limitations / not verified here
 
-- **The GUI was not compiled here.** `gui_controls_and_render` (`tests/gui_test.cpp` +
-  `runPlaylistContractTest`) and the Windows application must pass on the PR head; this
-  record is not evidence for them. Everything above about cursors, hover and rendering is
-  read-verified code plus model-level tests, not something I executed.
-- Manual acceptance still needed: drag feel, trim-edge precision with a real mouse,
+- Manual acceptance is still needed: drag feel, trim-edge precision with a real mouse,
   picking up 1-beat clips, and whether the playhead reads clearly over every clip colour.
-- Clips still cannot be dragged past the workspace end, and there is no ripple/linked
+  Automated checks drive synthetic events; they cannot judge feel.
+- Clips still cannot be dragged past the workspace end, and there is no ripple or linked
   trimming — out of scope here.
-- Very long patterns (64 beats) simply cannot fit in a lane that already holds clips; they
-  are refused rather than pushed somewhere else, which is honest but may feel restrictive
-  with the packed demo lanes.
+- Very long patterns cannot fit in a lane that already holds clips; they are refused
+  rather than relocated, which is honest but restrictive with the packed demo lanes.
+- Two small behaviours remain intentionally unchanged: the ruler is still a fixed 16 bars
+  rather than derived from the workspace duration, and there is no horizontal scrollbar
+  (drag or Shift+wheel pan instead).
