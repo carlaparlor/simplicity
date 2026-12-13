@@ -27,6 +27,7 @@ public:
     Tool tool{Tool::draw};
     int dragged{}, dragRow{-1}, targetRow{-1};
     double dragStart{}, preview{}, previewLength{};
+    juce::Point<float> pressPoint; // Where the button went down, for the movement threshold.
     bool cloning{}, trimming{}, freeSnap{}, painting{};
     // Distance from the grabbed point to the clip's left edge, so a drag moves by the
     // same amount the mouse moved instead of snapping the clip under the cursor.
@@ -83,7 +84,7 @@ public:
         return r.getWidth()>2*trimZone+2 && at.x>=r.getRight()-trimZone && at.x<=r.getRight()+2;
     }
     void mouseDown(const juce::MouseEvent& e) override {
-        grabKeyboardFocus();panning=e.mods.isMiddleButtonDown();if(panning){dragged=0;painting=false;if(panStart)panStart();return;}dragged=0;painting=false;stroke.clear();dragRow=targetRow=e.y/laneHeight;freeSnap=e.mods.isAltDown();const double at=e.position.x/beatWidth;
+        grabKeyboardFocus();pressPoint=e.position;panning=e.mods.isMiddleButtonDown();if(panning){dragged=0;painting=false;if(panStart)panStart();return;}dragged=0;painting=false;stroke.clear();dragRow=targetRow=e.y/laneHeight;freeSnap=e.mods.isAltDown();const double at=e.position.x/beatWidth;
         if(tool==Tool::zoom){if(zoomRequested)zoomRequested();return;}
         if(const auto* found=hit(e.position)){const auto c=*found;model.selectClip(c.id);model.selectPattern(c.pattern);
             if(e.mods.isRightButtonDown() || tool==Tool::erase){model.removeClip();changed();return;}
@@ -138,7 +139,9 @@ public:
             // Moving is measured from the grab point, not from the clip's origin, so the
             // clip stays under the cursor and a 2 px wobble does not teleport it.
             const double target=e.position.x-dragGrabOffset;
-            const double delta=e.getDistanceFromDragStartX()/beatWidth;
+            // Same reason as the stroke threshold: derive the drag from the recorded press
+            // point instead of trusting the event's own drag-start.
+            const double delta=static_cast<double>(e.position.x-pressPoint.x)/beatWidth;
             const auto value=freeSnap?target/beatWidth:snapAt(target/beatWidth);
             if(trimming){
                 // Editing a length must snap the resulting edge, not the delta.
@@ -173,10 +176,12 @@ public:
         return model.grid>0?Workspace::snapped(beat,model.grid):beat;
     }
     // A stroke exists only once the cursor has left the press point by a few pixels.
+    // Measured against the point recorded in mouseDown rather than the event's own
+    // drag-start, so a synthetic or re-based event cannot silently suppress a stroke.
     bool strokeMovedEnough(const juce::MouseEvent& e) const {
-        static constexpr int threshold=4;
-        return std::abs(e.getDistanceFromDragStartX())>=threshold
-            || std::abs(e.getDistanceFromDragStartY())>=threshold;
+        static constexpr float threshold=4.0F;
+        return std::abs(e.position.x-pressPoint.x)>=threshold
+            || std::abs(e.position.y-pressPoint.y)>=threshold;
     }
     static int draggedPatternId(const juce::var& description) {
         const auto text=description.toString();
