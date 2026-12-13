@@ -179,7 +179,10 @@ tag's own commit, so it would have re-executed the broken version. Moving the ta
 the fix is exactly what immutability forbids, so the project version becomes **0.1.2**
 and `v0.1.2` is tagged on the merge of the fix. Two tags now exist that name verified,
 unreleased commits (`v0.1.0`, `v0.1.1`); they are kept as the honest record of what
-failed, not deleted or re-pointed.
+failed, not deleted or re-pointed. `v0.1.2` is the same situation (see the third run
+below), so the released version is **0.1.3**. A lesson worth keeping: a tag executes
+the workflow *as of that commit*, so a broken publisher always costs one more version
+rather than a re-run.
 
 ## Third release run (tag v0.1.2, run 49101962782)
 
