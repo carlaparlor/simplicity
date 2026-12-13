@@ -137,6 +137,16 @@ void paintSelectsTheLastPlacedClip() {
     CHECK(w.paintPattern(0, {0, 4, 8}));
     CHECK(w.clip(w.selectedClip()) != nullptr);
     CHECK(w.selectedClip() == w.tracks()[0].clips.back().id);
+    // The GUI's paint gesture sends a whole stroke in one atomic call, in either drag
+    // direction; the model must accept both spans and keep each to one undo step.
+    const auto before = w.tracks()[1].clips.size();
+    CHECK(w.paintPattern(1, {4.0, 8.0, 12.0, 16.0, 20.0}));
+    CHECK(w.tracks()[1].clips.size() == before + 5);
+    CHECK(w.undo());
+    CHECK(w.tracks()[1].clips.size() == before); // One atomic stroke, one undo step.
+    const auto reverseBefore = w.tracks()[2].clips.size();
+    CHECK(w.paintPattern(2, {20.0, 16.0, 12.0, 8.0, 4.0})); // Right-to-left order is equivalent.
+    CHECK(w.tracks()[2].clips.size() == reverseBefore + 5);
 }
 
 void copyNamesStayWithinLimit() {

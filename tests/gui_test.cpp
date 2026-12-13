@@ -147,8 +147,26 @@ int main(int argc, char** argv) {
     view.perform(ShellAction::undo);CHECK(view.workspace().clip(restoredClip)!=nullptr);
     view.perform(ShellAction::demo);
 
+    auto image = view.createComponentSnapshot(view.getLocalBounds());
+    CHECK(image.isValid()); CHECK(image.getWidth() == 1440); CHECK(image.getHeight() == 900);
+    // Real rendered palette / blank-window regression checks (not a mockup).
+    CHECK(image.getPixelAt(5, 5) == ui::panel);
+    CHECK(image.getPixelAt(5, 65) == ui::panel);
+    CHECK(image.getPixelAt(1438, 500) == ui::panel); // Patterns is explicitly the rightmost dock.
+    // Toolbar/browser must remain neutral even when controls are active. Track/clip colours are allowed below.
+    for(int y=0;y<86;++y)for(int x=0;x<image.getWidth();++x) {
+        const auto pixel=image.getPixelAt(x,y);
+        CHECK(pixel.getRed()==pixel.getGreen()); CHECK(pixel.getGreen()==pixel.getBlue());
+    }
+    if (argc == 2) {
+        const auto output = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[1]));
+        CHECK(output.getParentDirectory().createDirectory().wasOk());
+        juce::FileOutputStream stream(output); CHECK(stream.openedOk());
+        CHECK(juce::PNGImageFormat().writeImageToStream(image, stream));
+    }
     // Paint gestures, pattern drag-and-drop and out-of-range drops are exercised
     // through the public playlist contract, not private widget internals.
+    // Interactivity checks run after the screenshot so the render stays canonical.
     const auto playlistError = view.runPlaylistContractTest();
     if (playlistError.isNotEmpty()) { std::cerr << playlistError << '\n'; return 1; }
     const auto ids = view.interactiveControlIds();
@@ -156,8 +174,9 @@ int main(int argc, char** argv) {
                            "remove", "new-pattern", "clone-pattern", "unique-pattern",
                            "delete-pattern", "time-zoom-bar", "vertical-zoom-grip"}) {
         // Every interactive surface must stay reachable by its documented ID.
-        const bool found = id == juce::String(view.playlistID) || id == juce::String("pattern-card-1")
-                        || ids.count(id) > 0;
+        const juce::String wanted(id);
+        const bool found = wanted == juce::String(view.playlistID) || wanted == "pattern-card-1"
+                        || ids.count(wanted) > 0;
         if (!found) { std::cerr << "Missing control id: " << id << '\n'; return 1; }
     }
     // The mixer must consume exactly one undo step per fader gesture, not one per step.
@@ -177,27 +196,12 @@ int main(int argc, char** argv) {
     for (int step = 0; step < 20; ++step) levelSlider->setValue(-12.0 + step * 0.5, juce::sendNotificationSync);
     levelSlider->onDragEnd();
     CHECK(std::abs(view.workspace().tracks()[0].level - (-12.0 + 19 * 0.5)) < 1e-9);
-    CHECK(view.workspace().undo());
+    const bool undoable = view.workspace().canUndo();
+    CHECK(undoable);
+    view.perform(ShellAction::undo);
     CHECK(std::abs(view.workspace().tracks()[0].level - startLevel) < 1e-9); // One step for the whole drag.
-    view.workspace().redo();
+    view.perform(ShellAction::redo);
     CHECK(std::abs(view.workspace().tracks()[0].level - (-2.5)) < 1e-9);
 
-    auto image = view.createComponentSnapshot(view.getLocalBounds());
-    CHECK(image.isValid()); CHECK(image.getWidth() == 1440); CHECK(image.getHeight() == 900);
-    // Real rendered palette / blank-window regression checks (not a mockup).
-    CHECK(image.getPixelAt(5, 5) == ui::panel);
-    CHECK(image.getPixelAt(5, 65) == ui::panel);
-    CHECK(image.getPixelAt(1438, 500) == ui::panel); // Patterns is explicitly the rightmost dock.
-    // Toolbar/browser must remain neutral even when controls are active. Track/clip colours are allowed below.
-    for(int y=0;y<86;++y)for(int x=0;x<image.getWidth();++x) {
-        const auto pixel=image.getPixelAt(x,y);
-        CHECK(pixel.getRed()==pixel.getGreen()); CHECK(pixel.getGreen()==pixel.getBlue());
-    }
-    if (argc == 2) {
-        const auto output = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[1]));
-        CHECK(output.getParentDirectory().createDirectory().wasOk());
-        juce::FileOutputStream stream(output); CHECK(stream.openedOk());
-        CHECK(juce::PNGImageFormat().writeImageToStream(image, stream));
-    }
     window.clearContentComponent();
 }

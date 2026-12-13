@@ -479,25 +479,27 @@ juce::String WorkspaceView::runPlaylistContractTest() {
     if (canvas == nullptr) return "Playlist is not a drop target";
     // Painting must work identically in both drag directions (and never silently no-op).
     for (const bool reverse : {false, true}) {
-        perform(ShellAction::newSession);
+        perform(ShellAction::demo); // An empty session has no sources to paint with.
         if (!i.model.addTrack("Paint lane")) return "Track creation failed";
-        if (!i.model.selectPattern(1)) return "Seed source missing";
         impl_->refresh();
         i.model.grid = 1.0;
-        const int lane = 0;
+        const auto lane = i.model.tracks().size() - 1;
+        const auto before = i.model.tracks()[lane].clips.size();
         const double anchor = reverse ? 20.0 : 4.0;
         const double finish = reverse ? 4.0 : 20.0;
-        const auto y = static_cast<float>(lane * i.canvas.laneHeight + i.canvas.laneHeight / 2);
+        const auto y = static_cast<float>(lane * static_cast<std::size_t>(i.canvas.laneHeight)
+                                          + i.canvas.laneHeight / 2);
         i.canvas.tool = Canvas::Tool::paint;
         const auto down = juce::Point<float>{static_cast<float>(anchor * i.canvas.beatWidth), y};
         const auto up = juce::Point<float>{static_cast<float>(finish * i.canvas.beatWidth), y};
         i.canvas.mouseDown(playlistEvent(i.canvas, down, juce::ModifierKeys::leftButtonModifier));
         i.canvas.mouseDrag(playlistEvent(i.canvas, up, juce::ModifierKeys::leftButtonModifier));
         i.canvas.mouseUp(playlistEvent(i.canvas, up, juce::ModifierKeys::leftButtonModifier));
-        const auto placed = i.model.tracks().front().clips.size();
+        // Seeded source 1 is four beats, so beats 4..20 inclusive is five placements.
+        const auto placed = i.model.tracks()[lane].clips.size() - before;
         if (placed != 5) return reverse ? "Reverse paint gesture painted nothing" : "Paint gesture failed";
         perform(ShellAction::undo);
-        if (!i.model.tracks().front().clips.empty()) return "Paint gesture was not one undo step";
+        if (i.model.tracks()[lane].clips.size() != before) return "Paint gesture was not one undo step";
     }
     // Dropping a source places exactly one clip and selects it; out-of-range drops are ignored.
     perform(ShellAction::demo);
