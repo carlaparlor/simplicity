@@ -670,20 +670,26 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         if (i.model.clip(moving) == nullptr || i.model.clip(moving)->beat != 0.0)
             return "Clip drag was not one undoable step";
 
-        // A drag onto another lane's occupied span is refused wholesale: the clip stays
-        // where it was instead of half-moving or vanishing.
+        // Dragging a clip onto its own neighbour is refused wholesale: it stays exactly
+        // where it was instead of moving part-way, stacking, or vanishing.
         perform(ShellAction::demo);
-        const int refused = i.model.tracks()[0].clips.front().id;
-        const double refusedBeat = i.model.clip(refused)->beat;
+        const auto& lane0 = i.model.tracks()[0].clips;
+        const int refused = lane0.front().id;
+        const double refusedBeat = lane0.front().beat;
+        // Land one beat inside the next clip so the overlap is unambiguous.
+        const double blockedAt = lane0[1].beat + 1;
+        const double headingTo = blockedAt + 1; // Grab one beat into the clip.
         const auto from = juce::Point<float>{static_cast<float>(1 * i.canvas.beatWidth),
                                              static_cast<float>(i.canvas.laneHeight / 2)};
-        const auto onto = juce::Point<float>{from.x, static_cast<float>(i.canvas.laneHeight * 1.5F)};
+        const auto onto = juce::Point<float>{static_cast<float>(headingTo * i.canvas.beatWidth),
+                                             static_cast<float>(i.canvas.laneHeight / 2)};
         i.canvas.tool = Canvas::Tool::select;
         i.canvas.mouseDown(playlistEvent(i.canvas, from, juce::ModifierKeys::leftButtonModifier));
         i.canvas.mouseDrag(playlistEvent(i.canvas, onto, juce::ModifierKeys::leftButtonModifier));
         i.canvas.mouseUp(playlistEvent(i.canvas, onto, juce::ModifierKeys::leftButtonModifier));
         if (i.model.clip(refused) == nullptr || i.model.clip(refused)->beat != refusedBeat
-            || i.model.clipLane(refused) != 0)
+            || i.model.clipLane(refused) != 0
+            || i.model.clipCount(0) != static_cast<int>(lane0.size()))
             return "A drag onto an occupied span moved the clip anyway";
     }
     perform(ShellAction::demo);
@@ -807,15 +813,36 @@ juce::String WorkspaceView::runSmokeTest() {
     perform(ShellAction::remove);if(i.model.tracks().size()!=23)return "Track deletion failed";
     perform(ShellAction::undo);if(i.model.tracks().size()!=24)return "Track undo failed";
     perform(ShellAction::demo);
-    const auto firstId=i.model.tracks()[0].clips[0].id;
-    const auto down=i.canvas.clipBounds(i.model.tracks()[0].clips[0],0).getCentre();
+    // Every demo lane is packed, so a drag there is legitimately refused. Build the drag
+    // fixture in an empty lane instead: the gesture must move the clip by the pointer's
+    // delta (grab-relative) as one undo step, and be refused over an occupied span.
+    if(!i.model.addTrack("Drag"))return "Track creation failed";
+    const int dragRow=i.model.tracks().size()-1;
+    if(!i.model.selectPattern(i.model.patterns().front().id))return "Drag source selection failed";
+    if(!i.model.placePattern(dragRow,0))return "Drag fixture placement failed";
+    const int dragId=i.model.selectedClip();
+    impl_->refresh();
+    const auto down=i.canvas.clipBounds(*i.model.clip(dragId),dragRow).getCentre();
     auto eventAt=[&i,down](juce::Point<float> point) {
         return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),point,juce::ModifierKeys::leftButtonModifier,1.0F,0,0,0,0,&i.canvas,&i.canvas,juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,true);
     };
-    i.canvas.mouseDown(eventAt(down)); const auto destination=down.translated(static_cast<float>(4*i.canvas.beatWidth),0);
-    i.canvas.mouseDrag(eventAt(destination)); i.canvas.mouseUp(eventAt(destination));
-    if(i.model.clip(firstId)->beat!=4 || i.model.selectedClip()!=firstId)return "Clip drag binding failed";
-    perform(ShellAction::undo); if(i.model.clip(firstId)->beat!=0)return "Clip drag undo failed";
+    const double grab=i.model.clip(dragId)->beat;
+    const double moved=grab+4; // Legal: this lane is otherwise empty.
+    const auto destination=down.translated(static_cast<float>((moved-grab)*i.canvas.beatWidth),0);
+    i.canvas.mouseDown(eventAt(down)); i.canvas.mouseDrag(eventAt(destination)); i.canvas.mouseUp(eventAt(destination));
+    if(const auto* c=i.model.clip(dragId)) {
+        if(std::abs(c->beat-moved)>1e-9)return "Clip drag binding failed";
+    } else return "Clip drag withdrew the clip";
+    if(i.model.selectedClip()!=dragId)return "Clip drag lost the selection";
+    perform(ShellAction::undo);
+    if(i.model.clip(dragId)==nullptr || i.model.clip(dragId)->beat!=grab)return "Clip drag undo failed";
+    // A drag onto an occupied span is refused wholesale: the clip stays where it was.
+    perform(ShellAction::demo);
+    const auto packed=i.model.tracks()[0].clips.front();
+    const auto packedDown=i.canvas.clipBounds(packed,0).getCentre();
+    const auto onto=packedDown.translated(static_cast<float>(8*i.canvas.beatWidth),0);
+    i.canvas.mouseDown(eventAt(packedDown)); i.canvas.mouseDrag(eventAt(onto)); i.canvas.mouseUp(eventAt(onto));
+    if(i.model.clip(packed.id)==nullptr || i.model.clip(packed.id)->beat!=packed.beat)return "Clip drag stacked onto a neighbour";
     perform(ShellAction::newSession);click("add-track");
     if(!click("new-pattern") || i.model.patterns().size()!=1)return "Pattern picker create failed";
     const int shared=i.model.activePattern();
