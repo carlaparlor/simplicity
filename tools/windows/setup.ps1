@@ -12,7 +12,13 @@ function Invoke-Checked {
     $code = $LASTEXITCODE
     $ErrorActionPreference = $savedPreference
     $output | ForEach-Object { Write-Host $_ }
-    if ($code -ne 0) { throw "$Executable failed (exit $code). $((@($output) | Select-Object -Last 30) -join "`n")" }
+    if ($code -ne 0) {
+        # Compiler diagnostics scroll far above the end of a parallel build, so a plain
+        # "last 30 lines" summary hides the actual error. Quote every diagnostic instead.
+        $diagnostics = @($output | Where-Object { $_ -match ': (fatal )?error [A-Z]+[0-9]+' } | Select-Object -First 20)
+        $summary = if ($diagnostics.Count -gt 0) { $diagnostics -join "`n" } else { (@($output) | Select-Object -Last 30) -join "`n" }
+        throw "$Executable failed (exit $code). $summary"
+    }
 }
 function Update-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
