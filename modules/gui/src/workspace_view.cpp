@@ -654,7 +654,7 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         if (!i.model.addTrack("Collision lane")) return "Track creation failed";
         const auto lane = i.model.tracks().size() - 1;
         const int source2 = i.model.patterns().front().id;
-        const int sourceLength = i.model.pattern(source2)->length / Workspace::ticksPerBeat;
+        const int sourceLength = static_cast<int>(i.model.pattern(source2)->length) / Workspace::ticksPerBeat;
         if (!i.model.placePattern(static_cast<int>(lane), 0)) return "First placement failed";
         const auto count = i.model.tracks()[lane].clips.size();
         juce::DragAndDropTarget::SourceDetails overlap{
