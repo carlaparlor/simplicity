@@ -71,13 +71,35 @@ or delete. `README.md` may not still claim releases are not automated while
 - `AGENTS.md`, `docs/dependencies.md` — releases are allowed **only** through tags;
   rights unstated or unsettled still means do not publish commercially.
 
+## Version 0.1.1
+
+The product version is now `0.1.1` (`CMakeLists.txt`), so a release tag must be
+`v0.1.1`. The installer takes its version from the same line, so the published Setup and
+the release page cannot disagree. `tests/test_release_policy.py` also asserts the
+version stays a plain `MAJOR.MINOR.PATCH` that can be turned into a tag verbatim.
+
+## Gate fix found by the 0.1.1 PR
+
+`Required gates` failed on the version-bump PR itself:
+`Architecture/policy changes require policy regression test changes` and
+`… require an ADR change`. `tools/check_architecture.py` counted any `CMakeLists.txt`
+edit as an architecture-policy change, so **every** release bump would have been
+blocked — the release procedure could not have been executed twice.
+
+- A diff touching only the `project(simplicity VERSION x.y.z)` line is now treated as
+  metadata: it requires a `docs/changes/` record and nothing else.
+- Any other change to `CMakeLists.txt` still requires policy tests and an ADR.
+- Two mutation tests cover both sides (`test_version_bump_is_not_a_policy_change`,
+  `test_non_version_cmake_change_still_requires_policy_evidence`), and ADR 0008 states
+  why the bump is exempt.
+
 ## Verification (actual results)
 
 Run in this Linux analysis environment. The workflow itself was **not** executed by
 GitHub here; only its YAML structure and the Python gates were exercised.
 
 - `python3 tools/check_architecture.py` — **passed** (including change evidence).
-- `python3 -m unittest discover -s tests -p 'test_*.py'` — **97 passed**
+- `python3 -m unittest discover -s tests -p 'test_*.py'` — **102 passed**
   (66 before; +31 in `tests/test_release_policy.py`).
 - `tools/check_release.py tag --tag v0.1.0` — matched the project version.
 - `tools/check_release.py plan` against the real `main` merge commit
@@ -127,6 +149,12 @@ No release was created, and none was partially published (`gh release create` ne
 ran). Because the Quality artifact is kept for 14 days only, the corrected workflow
 must be merged and a new tag pushed well inside that window; after it expires the fix
 is a new merge and a new tag, never a rebuild.
+
+`v0.1.0` therefore stays a failed tag on a verified commit: releases are immutable and
+this project does not move or delete published tags to hide a failure. The project
+version is bumped to **0.1.1** and the first real release is `v0.1.1` on the merge
+commit of the fix. Version bumps are part of the merge, so the tag and the code it
+names always agree.
 
 ## Known limitations / not verified here
 

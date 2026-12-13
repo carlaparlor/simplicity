@@ -241,6 +241,11 @@ class WorkflowContractTests(unittest.TestCase):
 
 
 class RepositoryReleaseStateTests(unittest.TestCase):
+    def test_project_version_is_a_plain_release_number(self):
+        # A tag must be constructible from the version alone (no suffix, no prerelease).
+        version = release.project_version((ROOT / "CMakeLists.txt").read_text())
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+
     def test_repository_version_is_releasable(self):
         errors = release.validate_tag("v" + (release.project_version(
             (ROOT / "CMakeLists.txt").read_text()) or "missing"), (ROOT / "CMakeLists.txt").read_text())

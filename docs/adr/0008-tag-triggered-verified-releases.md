@@ -45,6 +45,16 @@ can respect all three if the release job is *verification only*.
   reads as a commercial, signed or audited product.
 - **Least privilege.** Only the publish job gets `contents: write`; actions are pinned
   to commit SHAs like the rest of the repository.
+- **A version bump is metadata, not a policy change.** The change-evidence gate used to
+  treat any edit to `CMakeLists.txt` as an architecture decision, so every release bump
+  failed `Required gates` for a missing ADR and new policy tests. A diff that touches
+  only `project(simplicity VERSION x.y.z)` now requires a change record and nothing
+  more; any other edit to that file is still a policy change. Without this, the release
+  procedure this ADR defines could not be followed at all.
+- **A failed release keeps its tag.** If publishing fails after the tag push, the tag
+  stays where it is (it names a genuinely verified commit) and the fix ships as a new
+  version, because releases and tags are immutable here. Nothing is deleted or
+  force-moved to hide a failure.
 
 ## Consequences and alternatives
 
