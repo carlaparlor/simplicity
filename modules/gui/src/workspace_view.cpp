@@ -817,7 +817,7 @@ juce::String WorkspaceView::runSmokeTest() {
     // fixture in an empty lane instead: the gesture must move the clip by the pointer's
     // delta (grab-relative) as one undo step, and be refused over an occupied span.
     if(!i.model.addTrack("Drag"))return "Track creation failed";
-    const int dragRow=i.model.tracks().size()-1;
+    const int dragRow=static_cast<int>(i.model.tracks().size())-1;
     if(!i.model.selectPattern(i.model.patterns().front().id))return "Drag source selection failed";
     if(!i.model.placePattern(dragRow,0))return "Drag fixture placement failed";
     const int dragId=i.model.selectedClip();
