@@ -116,26 +116,71 @@ jobs:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ needs.verify.outputs.run-id }}
-      - name: Verify the downloaded asset checksums
+      # Windows runners have no `python3` shim, so resolve the interpreter the same way
+      # setup.ps1 does rather than assuming a POSIX-style command name.
+      - name: Resolve the Python interpreter
+        id: python
         shell: pwsh
         run: |
+          $found = $null
+          foreach ($candidate in @(@('py.exe', '-3'), @('python.exe'), @('python3.exe'))) {
+            $name = $candidate[0]
+            $prefix = @($candidate | Select-Object -Skip 1)
+            $command = Get-Command $name -ErrorAction SilentlyContinue
+            if (-not $command) { continue }
+            $probe = $prefix + @('-c', 'import sys; print(sys.executable); sys.exit(0 if sys.version_info >= (3,9) else 1)')
+            try { $output = & $command.Source @probe 2>$null } catch { continue }
+            if ($LASTEXITCODE -eq 0 -and $output) {
+              $found = @($prefix + @([string]($output | Select-Object -Last 1)))
+              break
+            }
+          }
+          if (-not $found) { throw 'Python 3.9+ was not found on this runner.' }
+          Write-Host "Using Python: $($found -join ' ')"
+          # Multi-line output so the command name and any flags keep their own words.
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Value @(
+            'python<<RELEASE_PYTHON', ($found -join "`n"), 'RELEASE_PYTHON')
+      - name: Verify the downloaded asset checksums
+        shell: pwsh
+        env:
+          PYTHON: ${{ steps.python.outputs.python }}
+        run: |
+          $python = @($env:PYTHON -split "`n" | Where-Object { $_ })
+          if (-not $python) { throw 'Python interpreter was not resolved.' }
+          $exe = $python[0]
+          $flags = @($python | Select-Object -Skip 1)
           $expected = @{}
           foreach ($name in @('Simplicity-Setup.exe', 'Simplicity-Portable.zip')) {
             $file = Join-Path 'build/packages' $name
             if (-not (Test-Path -LiteralPath $file)) { throw "Missing release asset: $name" }
             $expected[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
           }
-          $expected | ConvertTo-Json -Compress | Set-Content -LiteralPath expected.json -Encoding utf8
-          python3 tools/check_release.py checksums --sums build/packages/SHA256SUMS.txt --expected expected.json
+          $sums = 'build/packages/SHA256SUMS.txt'
+          if (-not (Test-Path -LiteralPath $sums)) { throw "Missing release asset: $sums" }
+          # ASCII, not utf8: Windows PowerShell 5.1 would write a BOM that breaks json.
+          $expected | ConvertTo-Json -Compress | Set-Content -LiteralPath expected.json -Encoding ascii
+          & $exe @flags tools/check_release.py checksums --sums $sums --expected expected.json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '--- Published checksums ---'
+            Get-Content -LiteralPath $sums
+            throw "The downloaded assets do not match $sums."
+          }
       - name: Render release notes
-        shell: bash
+        shell: pwsh
+        env:
+          PYTHON: ${{ steps.python.outputs.python }}
         run: |
-          python3 tools/render_release_notes.py \
-            --tag "${{ needs.verify.outputs.tag }}" \
-            --version "${{ needs.verify.outputs.version }}" \
-            --sha "${{ needs.verify.outputs.sha }}" \
-            --run-url "${{ needs.verify.outputs.run-url }}" \
+          $python = @($env:PYTHON -split "`n" | Where-Object { $_ })
+          if (-not $python) { throw 'Python interpreter was not resolved.' }
+          $exe = $python[0]
+          $flags = @($python | Select-Object -Skip 1)
+          & $exe @flags tools/render_release_notes.py `
+            --tag "${{ needs.verify.outputs.tag }}" `
+            --version "${{ needs.verify.outputs.version }}" `
+            --sha "${{ needs.verify.outputs.sha }}" `
+            --run-url "${{ needs.verify.outputs.run-url }}" `
             --output release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release notes could not be rendered.' }
       - name: Create the GitHub release
         shell: bash
         env:
