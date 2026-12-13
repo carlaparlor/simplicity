@@ -1,0 +1,21 @@
+name: Peel coverage XML
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: 'Run id that produced the coverage artifact', required: true }
+jobs:
+  peel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage-and-logs
+          path: artifacts
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - run: node tools/js/peel.js artifacts/coverage.xml coverage.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-text
+          path: coverage.txt

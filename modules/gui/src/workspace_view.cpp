@@ -190,17 +190,6 @@ public:
     bool vertical{};
     explicit ResizeGrip(bool v=false):vertical(v){setMouseCursor(v?juce::MouseCursor::UpDownResizeCursor:juce::MouseCursor::LeftRightResizeCursor);setName("Resize panel");}
     void mouseDown(const juce::MouseEvent&) override {last=0;}
-    void mouseMove(const juce::MouseEvent& e) override {
-        const auto* c=hit(e.position);
-        const int row=c!=nullptr?model.clipLane(c->id):-1;
-        const bool edge=c!=nullptr && row>=0 && inTrimZone(*c,row,e.position);
-        setMouseCursor(edge?juce::MouseCursor::LeftRightResizeCursor
-                           :c!=nullptr?juce::MouseCursor::DraggingHandCursor
-                                      :juce::MouseCursor::NormalCursor);
-        const int next=hovered;
-        if(c!=nullptr) hovered=c->id; else hovered=0;
-        if(next!=hovered) repaint();
-    }
     void mouseDrag(const juce::MouseEvent& e) override {const int value=vertical?e.getDistanceFromDragStartY():e.getDistanceFromDragStartX();if(resize)resize(value-last);last=value;}
 };
 class ScrollingView final : public juce::Viewport {
@@ -642,13 +631,13 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         if (!i.model.addTrack("Click lane")) return "Track creation failed";
         const auto lane = i.model.tracks().size() - 1;
         impl_->refresh();
-        const auto before = i.model.tracks()[lane].clips.size();
+        const auto clicksBefore = i.model.tracks()[lane].clips.size();
         const auto point = juce::Point<float>{static_cast<float>(6 * i.canvas.beatWidth),
                                               static_cast<float>(lane * i.canvas.laneHeight + 8)};
         i.canvas.tool = tool;
         i.canvas.mouseDown(playlistEvent(i.canvas, point, juce::ModifierKeys::leftButtonModifier));
         i.canvas.mouseUp(playlistEvent(i.canvas, point, juce::ModifierKeys::leftButtonModifier));
-        if (i.model.tracks()[lane].clips.size() != before) return "A click created a clip";
+        if (i.model.tracks()[lane].clips.size() != clicksBefore) return "A click created a clip";
         if (i.model.selectedTrack() != static_cast<int>(lane)) return "A click did not select the lane";
     }
 

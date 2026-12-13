@@ -186,6 +186,8 @@ bool Workspace::moveClipTo(int id,int lane,double beat,bool useSnap) {
     auto& destination=state_.tracks[static_cast<std::size_t>(lane)].clips;
     const bool same=std::any_of(destination.begin(),destination.end(),[&](const auto& v){return v.id==id;});
     if(same) {
+        // A drag that ends where the clip already is (including a pointer that ran past the
+        // workspace end and clamped back) is a no-op, not an undoable edit.
         if(c->beat==at) return false;
         if(!spanIsFree(lane,at,c->length,id)) return false;
         remember(); for(auto& target:destination) if(target.id==id) target.beat=at;
