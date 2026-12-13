@@ -321,6 +321,22 @@ def validate(root: Path) -> list[str]:
     return errors
 
 
+def cmake_diff_is_version_only(root: Path, base: str) -> bool:
+    """True when the only change to CMakeLists.txt is the project version line."""
+    try:
+        diff = subprocess.check_output(
+            ["git", "diff", "-U0", base, "--", "CMakeLists.txt"], cwd=root, text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    changed_lines = [line for line in diff.splitlines()
+                     if (line.startswith("+") or line.startswith("-"))
+                     and not line.startswith(("+++", "---"))]
+    if not changed_lines:
+        return False
+    pattern = re.compile(r"[-+]project\s*\(simplicity\s+VERSION\s+\d+\.\d+\.\d+")
+    return all(pattern.match(line) for line in changed_lines)
+
+
 def validate_changes(root: Path, base: str) -> list[str]:
     # --diff-filter includes deletions/renames; removed tests/docs cannot satisfy evidence.
     output = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=ACDMRT", base, "--"],
@@ -335,17 +351,28 @@ def validate_changes(root: Path, base: str) -> list[str]:
                 errors.append(f"{name}: production changes require corresponding test changes")
             if not any(path.startswith("docs/") for path in evidence):
                 errors.append(f"{name}: production changes require documentation changes")
+    version_only = "CMakeLists.txt" in changed and cmake_diff_is_version_only(root, base)
     production = any(path.startswith(("modules/", "app/", "tools/", "architecture/", "packaging/", "cmake/", ".github/workflows/"))
                      or path in {"CMakeLists.txt", "CMakePresets.json", "setup.cmd"} for path in changed)
+    if version_only:
+        # A release bump is metadata: it needs a record of the release, not new tests or
+        # an ADR. Everything else about CMakeLists.txt is still a policy change.
+        production = False
     if production:
         if not any(path.startswith("tests/") for path in evidence):
             errors.append("Code/policy changes require test changes")
         if not any(path.startswith("docs/changes/") and path.endswith(".md") for path in evidence):
             errors.append("Code/policy changes require a change record in docs/changes/")
-    architecture_policy_changed = any(
-        path in {"architecture/modules.json", "tools/check_architecture.py", "CMakeLists.txt",
-                 ".github/workflows/quality.yml", ".github/branch-protection.json", "CMakePresets.json"}
-        for path in changed)
+    # A version bump is product metadata, not an architecture decision: the installer and
+    # the release tag both read it. Treating every bump as a policy change made each
+    # release fail Required gates, so the version line is compared out of the diff.
+    policy_files = {"architecture/modules.json", "tools/check_architecture.py", "CMakeLists.txt",
+                    ".github/workflows/quality.yml", ".github/branch-protection.json", "CMakePresets.json"}
+    architecture_policy_changed = any(path in policy_files for path in changed
+                                      if not (path == "CMakeLists.txt" and version_only))
+    if version_only and not any(path.startswith("docs/changes/") and path.endswith(".md")
+                                for path in evidence):
+        errors.append("A version bump requires a change record in docs/changes/")
     if architecture_policy_changed:
         if "tests/test_architecture.py" not in evidence:
             errors.append("Architecture/policy changes require policy regression test changes")

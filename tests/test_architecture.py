@@ -303,6 +303,29 @@ class ChangeEvidenceTests(PolicyFixture):
         self.write("docs/architecture.md", "# Updated documentation\n")
         self.assertEqual(policy.validate_changes(self.root, "HEAD"), [])
 
+    def test_version_bump_is_not_a_policy_change(self):
+        # Every release bumps this line; that must not demand an ADR and test rewrite,
+        # while any other CMake edit still counts as a policy change.
+        cmake = self.root / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text().replace("VERSION 0.1.1", "VERSION 0.1.2"))
+        self.assertTrue(policy.cmake_diff_is_version_only(self.root, "HEAD"))
+        self.git("add", ".")
+        # A bump alone still needs a record of the release it belongs to.
+        self.assertTrue(any("version bump requires a change record" in error
+                            for error in policy.validate_changes(self.root, "HEAD")))
+        self.write("docs/changes/release.md", "# Release record\n")
+        self.git("add", ".")
+        self.assertEqual(policy.validate_changes(self.root, "HEAD"), [])
+
+    def test_non_version_cmake_change_still_requires_policy_evidence(self):
+        cmake = self.root / "CMakeLists.txt"
+        cmake.write_text(cmake.read_text() + "\n# new build knob\n")
+        self.assertFalse(policy.cmake_diff_is_version_only(self.root, "HEAD"))
+        self.git("add", ".")
+        errors = policy.validate_changes(self.root, "HEAD")
+        self.assertTrue(any("require policy regression" in error for error in errors))
+        self.assertTrue(any("require an ADR" in error for error in errors))
+
     def test_policy_change_needs_tests_and_record(self):
         self.write("architecture/modules.json", (self.root / "architecture/modules.json").read_text() + "\n")
         errors = policy.validate_changes(self.root, "HEAD")
