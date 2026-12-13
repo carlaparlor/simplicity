@@ -593,7 +593,18 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         i.canvas.mouseUp(playlistEvent(i.canvas, up, juce::ModifierKeys::leftButtonModifier));
         // Seeded source 1 is four beats, so beats 4..20 inclusive is five placements.
         const auto placed = i.model.tracks()[lane].clips.size() - before;
-        if (placed != 5) return reverse ? "Reverse paint gesture painted nothing" : "Paint gesture failed";
+        if (placed != 5) {
+            // Report the real geometry: a silent failure here is otherwise unguessable.
+            return (reverse ? "Reverse paint gesture: " : "Paint gesture: ")
+                 + juce::String("placed ") + juce::String(static_cast<int>(placed))
+                 + " clips (lane " + juce::String(static_cast<int>(lane)) + "/"
+                 + juce::String(static_cast<int>(i.model.tracks().size()))
+                 + ", beatWidth " + juce::String(i.canvas.beatWidth, 3)
+                 + ", laneHeight " + juce::String(i.canvas.laneHeight)
+                 + ", grid " + juce::String(i.model.grid, 3)
+                 + ", view height " + juce::String(i.lanes.getHeight())
+                 + ", canvas height " + juce::String(i.canvas.getHeight()) + ")";
+        }
         perform(ShellAction::undo);
         if (i.model.tracks()[lane].clips.size() != before) return "Paint gesture was not one undo step";
     }
