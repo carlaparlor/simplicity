@@ -173,10 +173,10 @@ int main(int argc, char** argv) {
     // The model invariant the playlist rendering depends on: no lane may ever hold two
     // clips at the same span, whatever sequence of gestures the contract test performed.
     for (const auto& track : view.workspace().tracks()) {
-        for (std::size_t a = 0; a < track.clips.size(); ++a)
-            for (std::size_t b = a + 1; b < track.clips.size(); ++b)
-                if (track.clips[a].beat < track.clips[b].beat + track.clips[b].length
-                    && track.clips[b].beat < track.clips[a].beat + track.clips[a].length) {
+        for (std::size_t x = 0; x < track.clips.size(); ++x)
+            for (std::size_t y = x + 1; y < track.clips.size(); ++y)
+                if (track.clips[x].beat < track.clips[y].beat + track.clips[y].length
+                    && track.clips[y].beat < track.clips[x].beat + track.clips[x].length) {
                     std::cerr << "Lane holds two clips at one span after the playlist contract\n";
                     return 1;
                 }
