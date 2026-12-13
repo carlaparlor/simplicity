@@ -8,7 +8,9 @@ tests/test_release_policy.py; the workflow only wires inputs and outputs.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -98,6 +100,35 @@ def release_notes(tag: str, version: str, sha: str, run_url: str, body: str) -> 
     return body.rstrip() + "\n"
 
 
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def checksum_expectations(args) -> tuple[list[str], dict[str, str]]:
+    """Expected digests from --dir/--files (hashed here) or an --expected JSON map."""
+    errors: list[str] = []
+    if args.expected:
+        if not args.dir:
+            return errors, json.loads(Path(args.expected).read_text(encoding="utf-8-sig"))
+        errors.append("Pass either --expected or --dir, not both")
+    if not args.dir:
+        return ["Checksums need --dir with --files, or --expected"], {}
+    if not args.files:
+        return ["Checksums --dir requires --files naming the release assets"], {}
+    expected: dict[str, str] = {}
+    for name in args.files:
+        asset = Path(args.dir) / name
+        if not asset.is_file():
+            errors.append(f"Missing release asset: {asset}")
+            continue
+        expected[name] = file_digest(asset)
+    return errors, expected
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -113,7 +144,11 @@ def main() -> int:
 
     sums_parser = sub.add_parser("checksums", help="Verify a SHA256SUMS file")
     sums_parser.add_argument("--sums", required=True)
-    sums_parser.add_argument("--expected", required=True, help="JSON object of name -> digest")
+    # Digests are recomputed here from the asset directory, so no shell has to hand
+    # JSON (or a BOM-prefixed file) to this gate; --expected still allows fixtures.
+    sums_parser.add_argument("--dir", help="Directory holding the assets to hash")
+    sums_parser.add_argument("--files", nargs="+", help="Asset names expected in that directory")
+    sums_parser.add_argument("--expected", help="JSON object of name -> digest (alternative to --dir)")
 
     args = parser.parse_args()
     errors: list[str] = []
@@ -129,11 +164,19 @@ def main() -> int:
         else:
             print(json.dumps({"run_id": run["id"], "run_number": run.get("run_number"),
                               "html_url": run.get("html_url", "")}))
-    else:
-        errors = verify_checksums(Path(args.sums).read_text(), json.loads(args.expected))
+    elif args.command == "checksums":
+        errors, expected = checksum_expectations(args)
+        if not errors:
+            errors = verify_checksums(Path(args.sums).read_text(), expected)
 
     if errors:
         print("Release gate FAILED:\n" + "\n".join(errors), file=sys.stderr)
+        # Annotations are what a failed run actually shows; a bare stderr write is
+        # invisible unless logs can be downloaded.
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            for error in errors:
+                escaped = error.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error::Release gate failed: {escaped}")
         return 1
     if args.command == "tag":
         print(f"Release tag {args.tag} matches the project version")
