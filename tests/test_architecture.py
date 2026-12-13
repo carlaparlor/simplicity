@@ -1,6 +1,7 @@
 """Mutation tests: the policy must reject concrete architectural regressions."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -307,7 +308,12 @@ class ChangeEvidenceTests(PolicyFixture):
         # Every release bumps this line; that must not demand an ADR and test rewrite,
         # while any other CMake edit still counts as a policy change.
         cmake = self.root / "CMakeLists.txt"
-        cmake.write_text(cmake.read_text().replace("VERSION 0.1.1", "VERSION 0.1.2"))
+        # Bump whatever the current version is, so this test survives releases.
+        bumped = re.sub(r"(project\(simplicity VERSION )(\d+)\.(\d+)\.(\d+)",
+                        lambda m: f"{m.group(1)}{m.group(2)}.{m.group(3)}.{int(m.group(4)) + 1}",
+                        cmake.read_text())
+        self.assertNotEqual(bumped, cmake.read_text())
+        cmake.write_text(bumped)
         self.assertTrue(policy.cmake_diff_is_version_only(self.root, "HEAD"))
         self.git("add", ".")
         # A bump alone still needs a record of the release it belongs to.

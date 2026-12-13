@@ -99,7 +99,7 @@ Run in this Linux analysis environment. The workflow itself was **not** executed
 GitHub here; only its YAML structure and the Python gates were exercised.
 
 - `python3 tools/check_architecture.py` — **passed** (including change evidence).
-- `python3 -m unittest discover -s tests -p 'test_*.py'` — **102 passed**
+- `python3 -m unittest discover -s tests -p 'test_*.py'` — **103 passed**
   (66 before; +31 in `tests/test_release_policy.py`).
 - `tools/check_release.py tag --tag v0.1.0` — matched the project version.
 - `tools/check_release.py plan` against the real `main` merge commit
@@ -174,9 +174,12 @@ reachable. Two defects were behind that:
   summary even when logs cannot be downloaded. A mismatch also prints the published
   `SHA256SUMS.txt`.
 
-Because the workflow only reads the tag's commit, the corrected workflow can be
-re-dispatched for the same tag (`workflow_dispatch` with `tag=v0.1.1`); no second
-version bump is needed for a fix that changes nothing about the artifact.
+A re-dispatch of `v0.1.1` would not have helped: GitHub runs the workflow file from the
+tag's own commit, so it would have re-executed the broken version. Moving the tag onto
+the fix is exactly what immutability forbids, so the project version becomes **0.1.2**
+and `v0.1.2` is tagged on the merge of the fix. Two tags now exist that name verified,
+unreleased commits (`v0.1.0`, `v0.1.1`); they are kept as the honest record of what
+failed, not deleted or re-pointed.
 
 ## Known limitations / not verified here
 
