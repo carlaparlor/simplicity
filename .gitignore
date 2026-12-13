@@ -1,5 +1,22 @@
 /build*/
+/build-*/
+/bin/
+CMakeUserPresets.json
+compile_commands.json
 /.venv/
+/coverage/
+/Docs/
 __pycache__/
 *.pyc
-/coverage/
+# Visual Studio / MSVC
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

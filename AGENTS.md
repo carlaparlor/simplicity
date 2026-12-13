@@ -6,8 +6,10 @@ its native stack with a web app or present the GUI shell as a finished DAW.
 installer, portable ZIP, no end-user development tools/runtime setup, and a
 one-command developer bootstrap. Do not add macOS/Linux product work. Linux is
 allowed solely for internal analysis. Commercial licensing/distribution terms are
-pending; prepare/test installers but do not publish public releases until the owner
-confirms rights/terms. Never claim unsigned builds avoid SmartScreen.
+pending. Releases are published **only** by tagging a merged, gate-passing commit
+(`.github/workflows/release.yml`, ADR 0008); never publish by hand, never build a
+separate artifact for distribution, never claim rights are settled or that unsigned
+builds avoid SmartScreen.
 
 For every request:
 1. Read README.md, docs/workflow.md, docs/architecture.md and relevant module contracts.

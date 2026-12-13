@@ -1,4 +1,5 @@
 #include <simplicity/pattern_panel.h>
+#include <simplicity/workspace_view.h>
 #include <algorithm>
 #include <cmath>
 
@@ -38,14 +39,14 @@ class PatternPanel::Card final : public juce::Button {
 public:
     PatternPanel& owner;int id;bool dragging{};
     Card(PatternPanel& p,int source):juce::Button("Pattern"),owner(p),id(source){
-        setComponentID("pattern-card-"+juce::String(id));
+        setComponentID(WorkspaceView::patternCardIdPrefix+juce::String(id));
         onClick=[this]{owner.model.selectPattern(id);if(owner.changed)owner.changed();};
     }
     void paintButton(juce::Graphics& g,bool,bool) override {if(const auto* p=owner.model.pattern(id))drawPatternClip(g,*p,getLocalBounds().toFloat().reduced(3),0,static_cast<double>(p->length)/96,owner.model.activePattern()==id || hasKeyboardFocus(false));}
     void mouseDown(const juce::MouseEvent& e) override {dragging=false;juce::Button::mouseDown(e);if(onClick)onClick();}
     void mouseDrag(const juce::MouseEvent& e) override {
         juce::Button::mouseDrag(e);
-        if(!dragging && e.mods.isLeftButtonDown() && e.getDistanceFromDragStart()>5)if(auto* container=juce::DragAndDropContainer::findParentDragContainerFor(this)){dragging=true;container->startDragging("pattern:"+juce::String(id),this);}
+        if(!dragging && e.mods.isLeftButtonDown() && e.getDistanceFromDragStart()>5)if(auto* container=juce::DragAndDropContainer::findParentDragContainerFor(this)){dragging=true;container->startDragging(WorkspaceView::patternDragPrefix+juce::String(id),this);}
     }
     void mouseDoubleClick(const juce::MouseEvent&) override {if(onClick)onClick();if(owner.edit)owner.edit();}
 };

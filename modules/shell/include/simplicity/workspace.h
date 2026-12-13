@@ -1,5 +1,7 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,7 @@ struct Pattern {
     int id{}, length{384}, colour{};
     std::string name;
     std::vector<PatternNote> notes;
+    bool operator==(const Pattern&) const = default;
 };
 struct SketchClip {
     int id{};
@@ -20,6 +23,7 @@ struct SketchClip {
     int pattern{};
     bool muted{};
     double offset{};
+    bool operator==(const SketchClip&) const = default;
 };
 struct SketchTrack {
     std::string name;
@@ -27,11 +31,16 @@ struct SketchTrack {
     bool muted{}, solo{};
     double level{-6.0}, pan{};
     std::vector<SketchClip> clips;
+    bool operator==(const SketchTrack&) const = default;
 };
 class Workspace final {
 public:
     static constexpr double duration = 64.0;
     static constexpr int maxTracks = 24, maxPatterns = 128, ticksPerBeat = 96, maxNotes = 512;
+    // Undo history is bounded by depth AND by approximate bytes, so a session at the
+    // documented caps cannot retain unbounded snapshot memory (docs/modules/shell.md).
+    static constexpr std::size_t maxUndoDepth = 64, maxUndoBytes = 32U * 1024U * 1024U;
+    static constexpr std::size_t maxNameBytes = 48; // One rule for tracks and sources.
     [[nodiscard]] const std::vector<Pattern>& patterns() const noexcept { return state_.patterns; }
     [[nodiscard]] const Pattern* pattern(int id) const noexcept;
     [[nodiscard]] int activePattern() const noexcept { return state_.activePattern; }
@@ -61,6 +70,8 @@ public:
     [[nodiscard]] int selectedClip() const noexcept { return state_.selectedClip; }
     [[nodiscard]] const SketchClip* clip(int id) const noexcept;
     [[nodiscard]] bool canUndo() const noexcept { return !undo_.empty(); }
+    // Approximate bytes retained by undo/redo; never exceeds maxUndoBytes.
+    [[nodiscard]] std::size_t historyBytes() const noexcept;
     [[nodiscard]] bool canRedo() const noexcept { return !redo_.empty(); }
     [[nodiscard]] bool playing() const noexcept { return playing_; }
     [[nodiscard]] double position() const noexcept { return position_; }
@@ -81,10 +92,18 @@ public:
     bool renameTrack(std::string name);
     bool setLevel(double level);
     bool setPan(double pan);
+    // Continuous controls (fader/knob drags). beginGesture() captures the pre-gesture
+    // state once, preview*() updates the value without history while that gesture is
+    // active, and endGesture() records exactly one undo step. Outside a gesture,
+    // preview*() behaves like set*(). Gestures are UI-thread only and never nest.
+    void beginGesture() noexcept;
+    bool endGesture();
+    [[nodiscard]] bool gestureActive() const noexcept { return gesture_ != nullptr; }
+    bool previewLevel(double level);
+    bool previewPan(double pan);
     bool toggleMute();
     bool toggleSolo();
     bool addClip();
-    bool moveClip(int id, double beat);
     bool duplicateClip();
     bool removeClip();
     bool undo();
@@ -98,10 +117,15 @@ private:
         std::string title{"Untitled session"};
         double bpm{120.0};
         int selectedTrack{-1}, selectedClip{}, nextId{1};
+        bool operator==(const State&) const = default;
     } state_;
     std::vector<State> undo_, redo_;
+    std::size_t undoBytes_{};
+    std::unique_ptr<State> gesture_; // Pre-gesture state, owned only while dragging.
     bool playing_{};
     double position_{};
+    [[nodiscard]] std::size_t snapshotBytes(const State&) const noexcept;
+    void pushHistory(const State& snapshot);
     void remember();
     void seedPatterns();
     [[nodiscard]] double transportLength() const noexcept;

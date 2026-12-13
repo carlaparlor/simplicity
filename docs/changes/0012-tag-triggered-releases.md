@@ -1,0 +1,119 @@
+# Tag-triggered verified releases: Windows app on the Releases page — 2026-12-13
+
+## Request / bounded scope
+
+Publish the Windows application as GitHub Releases, driven by a version tag created
+after a pull request merges and the gates pass. Constrained by the existing rules: a
+tag must match the project version, the published binaries must be the exact artifacts
+CI already tested, and no document may claim more than the code does.
+
+This reverses the previous standing rule ("no public releases are automatically
+published") explicitly, in `AGENTS.md`, `README.md`, `docs/workflow.md`,
+`docs/dependencies.md` and **ADR 0008**, rather than leaving the old sentence to be
+quietly contradicted by a new workflow. Nothing about licensing or signing is relaxed.
+
+## Implementation
+
+**Release gate (`tools/check_release.py`, stdlib only)**
+
+- `tag --tag vMAJOR.MINOR.PATCH` — the tag must be exactly that shape and equal
+  `project(simplicity VERSION …)` in `CMakeLists.txt`. Mismatch, prerelease or
+  build-metadata suffixes fail.
+- `plan --sha` — selects the newest successful **push** run of `Quality` for that exact
+  commit SHA. Pull-request runs are rejected: they built a contributor's branch head,
+  not the merge commit. No qualifying run, or an unreadable API response, fails closed
+  with exit 1 rather than guessing.
+- `checksums` — `SHA256SUMS.txt` must list exactly `Simplicity-Setup.exe` and
+  `Simplicity-Portable.zip`, once each, with digests that match the downloaded files.
+  Missing, extra or duplicate entries fail.
+
+**Notes (`tools/render_release_notes.py`)**
+
+Renders the release body from `docs/changes/`. It understands both record title styles
+in this repository (`# NNNN — Title` with a `Date:` line, and `# Title — YYYY-MM-DD`),
+takes the Request and Known-limitations sections, unwraps list bullets so a bulleted
+limitations section does not print a stray `-`, ignores `#` comments inside fenced code
+blocks, caps each line so the page stays readable, and refuses to publish when there
+are zero records. Every release ends with
+a fixed limits block: unsigned build (SmartScreen may warn or block), commercial
+JUCE/font rights unresolved, editing-shell scope, Windows x64 only.
+
+**Workflow (`.github/workflows/release.yml`)**
+
+- Triggers on `v*` tags and `workflow_dispatch` (re-publish an existing tag).
+- `verify` (default `contents: read`): tag/version check, tagged commit must be an
+  ancestor of `origin/main` **and** its subject must begin `Merge pull request #`, then
+  `plan` finds the run. A direct push to `main` or a tag on a PR head fails.
+- Both jobs grant `actions: read` explicitly, because they query workflow runs and
+  artifacts; only `publish` additionally gets `contents: write`.
+- `publish` (`contents: write`, the only write permission): `windows-2022`, downloads
+  the `Simplicity-Windows-x64-development` artifact **from that run** with
+  `download-artifact` (`run-id`), re-verifies checksums locally, renders the notes and
+  runs `gh release create`. No rebuild — `setup.cmd` is deliberately absent, so the
+  released bytes are the ones the lifecycle gate installed, launched and uninstalled.
+- Refuses to reuse an existing tag, never `--clobber`s, never force-moves a tag.
+- Actions are pinned to 40-character commit SHAs like the rest of the repository.
+
+**Policy (`tools/check_architecture.py`)**
+
+The release contract is now a gate, not a convention: the workflow must keep its
+`v*` trigger, `workflow_dispatch` input, single `contents: write` job, reuse of the
+Quality artifact, ancestry check and `gh release create`; it must not rebuild, clobber
+or delete. `README.md` may not still claim releases are not automated while
+`release.yml` exists and must link the Releases page, and ADR 0008 must remain present.
+
+**Documentation**
+
+- `docs/workflow.md` — "Releasing (tag after merge)" with the exact `git tag` /
+  `git push origin` sequence, the blocking conditions, and what to check after.
+- `README.md` — "Tagged releases": where to download, version/tag rule, unsigned and
+  licensing disclaimer.
+- `AGENTS.md`, `docs/dependencies.md` — releases are allowed **only** through tags;
+  rights unstated or unsettled still means do not publish commercially.
+
+## Verification (actual results)
+
+Run in this Linux analysis environment. The workflow itself was **not** executed by
+GitHub here; only its YAML structure and the Python gates were exercised.
+
+- `python3 tools/check_architecture.py` — **passed** (including change evidence).
+- `python3 -m unittest discover -s tests -p 'test_*.py'` — **97 passed**
+  (66 before; +31 in `tests/test_release_policy.py`).
+- `tools/check_release.py tag --tag v0.1.0` — matched the project version.
+- `tools/check_release.py plan` against the real `main` merge commit
+  `5d9feb0…` — selected run `40457537858` (run 41); a bogus SHA failed closed.
+- `tools/render_release_notes.py` — rendered 11 change records with the mandatory
+  limits block; the bulleted-limitations path was checked after the fix.
+
+## First CI run of this branch (PR #11)
+
+`Required gates` failed, which is exactly what it is for:
+
+- `Windows x64 (Debug)` and `Windows x64 (Release)` failed in `setup.cmd`'s ctest step
+  with `gui_controls_and_render` → `Missing control id: time-zoom-bar`. Root cause was in
+  the previous round's code, not the release work: `WorkspaceView::interactiveControlIds()`
+  collected IDs only from `juce::Button`, and the playlist and both zoom grips are plain
+  components, so they were unreachable by design. The collector now returns every named
+  component and `gui_controls_and_render` asserts every documented ID outright (it
+  previously short-circuited three of them, which hid the filter). Documented in
+  `docs/modules/gui.md` and `docs/changes/0011-…`.
+- The other jobs passed: `Architecture and workflow policy`, `Internal analysis — ASan
+  and UBSan`, `Internal analysis — first-party coverage`.
+- `actions/upload-artifact` and `actions/checkout` still target Node.js 20, which GitHub
+  warns about (forced onto Node 24). Not changed here; it needs a pinned-version bump.
+
+## Known limitations / not verified here
+
+- `.github/workflows/release.yml` has never run on GitHub. The first tagged release is
+  its first real execution; the artifact name, retention window and API fields it
+  depends on are asserted by tests but not proven end-to-end.
+- The Windows app, installer and lifecycle gates still need CI on the PR head; this
+  record is not evidence for them.
+- Artifact retention on the Quality run is 14 days, so a tag must be created well
+  inside that window. After it expires the release cannot be built from that run and
+  fails closed — the fix is a new merge and a new tag, not a rebuild.
+- Releases are unsigned. SmartScreen can warn or block, and a checksum proves
+  integrity, not publisher identity. Commercial JUCE/font rights remain unresolved;
+  publishing previews is **not** a commercial release and does not settle them.
+- Branch protection is still not applied server-side, so "merged through review" is
+  only as strong as the owner's process plus the `Merge pull request #` subject check.

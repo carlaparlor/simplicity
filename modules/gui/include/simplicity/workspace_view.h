@@ -2,6 +2,7 @@
 #include <simplicity/workspace.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <memory>
+#include <set>
 
 namespace simplicity {
 enum class ShellAction { playPause, stop, newSession, demo, addTrack, addClip, remove,
@@ -16,6 +17,19 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
     void perform(ShellAction);
     [[nodiscard]] const Workspace& workspace() const noexcept;
+    // Drag-and-drop description shared by pattern cards (source) and the playlist
+    // (target); "pattern:<id>". Keep both sides on this one constant.
+    static constexpr const char* patternDragPrefix = "pattern:";
+    // Named child IDs of the interactive surfaces, so control tests target public
+    // contract rather than private class layout.
+    static constexpr const char* playlistID = "playlist";
+    static constexpr const char* patternCardIdPrefix = "pattern-card-";
+    // Every component ID (not just buttons) reachable from this view, so tests can
+    // assert that each documented interactive surface still exists.
+    [[nodiscard]] std::set<juce::String> interactiveControlIds() const;
+    // Exercises the playlist surface directly (paint gesture, pattern drop) and
+    // returns an error message, or empty on success. Message-thread only.
+    [[nodiscard]] juce::String runPlaylistContractTest();
     // Real controls/layout/render integration test; returns an error message, or empty on success.
     [[nodiscard]] juce::String runSmokeTest();
 private:

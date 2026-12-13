@@ -19,6 +19,24 @@ All components, timers, commands and snapshots run on JUCE's message thread.
 The 30 Hz timer animates the playhead only; meters never fabricate activity.
 Look-and-feel lifetime covers all child components. No audio callback exists here.
 
+## Interaction contracts
+
+- **Paint** repeats the active source in either drag direction from the mouse-down
+  anchor, so a right-to-left stroke paints the same span as a left-to-right one.
+- **Pattern drag-and-drop** uses the single constant `WorkspaceView::patternDragPrefix`
+  (`"pattern:<id>"`) on both sides. The playlist rejects unrelated descriptions, ids
+  that no longer exist, and drops outside the lanes without mutating anything.
+- **Fader and pan gestures** call `beginGesture`/`preview*`/`endGesture` so one drag
+  is one undo step.
+- Interactive surfaces expose stable component IDs (`WorkspaceView::playlistID`,
+  `patternCardIdPrefix`, `new-pattern`, `time-zoom-bar`, ...); the GUI tests look them
+  up through `WorkspaceView::interactiveControlIds()` and `runPlaylistContractTest()`
+  instead of private class internals. `interactiveControlIds()` returns the ID of
+  **every** named component, not only buttons, because the playlist and the
+  horizontal/vertical zoom grips are plain components; `gui_controls_and_render` fails
+  on any documented ID that is missing. Prefer extending those public helpers over
+  reaching into `Impl` from a test.
+
 ## Tests
 `tests/gui_test.cpp` renders actual JUCE controls/windows, invokes control callbacks,
 checks track rename/mute/solo/level/pan bindings, temporary-folder filtering and

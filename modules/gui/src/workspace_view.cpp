@@ -28,8 +28,9 @@ public:
     int dragged{}, dragRow{-1}, targetRow{-1};
     double dragStart{}, preview{}, previewLength{};
     bool cloning{}, trimming{}, freeSnap{}, painting{};
+    double paintAnchor{};
     std::vector<double> stroke;
-    explicit Canvas(Workspace& m):model(m){setName("Playlist. P draw, B paint, E select. Shift drag clones, Alt bypasses snap.");setWantsKeyboardFocus(true);setComponentID("playlist");}
+    explicit Canvas(Workspace& m):model(m){setName("Playlist. P draw, B paint, E select. Shift drag clones, Alt bypasses snap.");setWantsKeyboardFocus(true);setComponentID(WorkspaceView::playlistID);}
     juce::Rectangle<float> clipBounds(const SketchClip& c,int row) const {
         const bool active=dragged==c.id;
         const double at=active?preview:c.beat;
@@ -58,13 +59,20 @@ public:
         if(dragRow<0 || dragRow>=static_cast<int>(model.tracks().size()))return;
         model.selectTrack(dragRow);
         if(tool==Tool::draw && !e.mods.isRightButtonDown())model.placePattern(dragRow,at);
-        else if(tool==Tool::paint && !e.mods.isRightButtonDown()){painting=true;stroke.push_back(Workspace::snapped(at,model.grid));}
+        else if(tool==Tool::paint && !e.mods.isRightButtonDown()){painting=true;paintAnchor=Workspace::snapped(at,model.grid);stroke={paintAnchor};}
         else model.seek(at);
         changed();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if(panning){if(panBy)panBy(e.getDistanceFromDragStartX(),e.getDistanceFromDragStartY());return;}
-        if(painting){const auto* p=model.pattern(model.activePattern());if(!p)return;const double length=static_cast<double>(p->length)/96;const double end=e.position.x/beatWidth;const double start=stroke.front();stroke.resize(1);for(double at=start+length;at<=end && at<=Workspace::duration-length;at+=length)stroke.push_back(at);repaint();return;}
+        if(painting){const auto* p=model.pattern(model.activePattern());if(!p)return;
+            // Repeats follow the drag in either direction from the fixed anchor, so a
+            // right-to-left stroke paints the same span as a left-to-right one.
+            const double length=static_cast<double>(p->length)/96;const double limit=Workspace::duration-length;
+            const double end=Workspace::snapped(e.position.x/beatWidth,model.grid);stroke.clear();
+            if(end>=paintAnchor)for(double at=paintAnchor;at<=end && at<=limit;at+=length)stroke.push_back(at);
+            else for(double at=paintAnchor;at>=end && at>=0;at-=length)stroke.push_back(at);
+            repaint();return;}
         if(const auto* c=model.clip(dragged)){const double delta=e.getDistanceFromDragStartX()/beatWidth;const auto value=freeSnap?dragStart+delta:Workspace::snapped(dragStart+delta,model.grid);if(trimming)previewLength=std::clamp(freeSnap?c->length+delta:Workspace::snapped(c->length+delta,model.grid),0.25,Workspace::duration-c->beat);else{preview=std::clamp(value,0.0,Workspace::duration-c->length);targetRow=std::clamp(e.y/laneHeight,0,static_cast<int>(model.tracks().size())-1);}repaint();}
     }
     void mouseUp(const juce::MouseEvent&) override {
@@ -78,8 +86,23 @@ public:
         else if(e.mods.isAltDown()){if(heightZoom)heightZoom(wheel.deltaY>0?1.1:1/1.1);}
         else juce::Component::mouseWheelMove(e,wheel);
     }
-    bool isInterestedInDragSource(const SourceDetails& details) override {const auto text=details.description.toString();return text.startsWith("pattern:") && model.pattern(text.fromFirstOccurrenceOf(":",false,false).getIntValue())!=nullptr;}
-    void itemDropped(const SourceDetails& details) override {if(!isInterestedInDragSource(details))return;model.selectPattern(details.description.toString().fromFirstOccurrenceOf(":",false,false).getIntValue());model.placePattern(details.localPosition.y/laneHeight,details.localPosition.x/beatWidth);changed();}
+    static int draggedPatternId(const juce::var& description) {
+        const auto text=description.toString();
+        return text.startsWith(WorkspaceView::patternDragPrefix) ? text.fromFirstOccurrenceOf(":",false,false).getIntValue() : 0;
+    }
+    bool isInterestedInDragSource(const SourceDetails& details) override {
+        const int id=draggedPatternId(details.description);
+        return id!=0 && model.pattern(id)!=nullptr;
+    }
+    void itemDropped(const SourceDetails& details) override {
+        if(!isInterestedInDragSource(details))return;
+        // Reject a drop outside the lanes or the workspace instead of silently no-oping.
+        const int lane=details.localPosition.y/laneHeight;
+        if(lane<0 || lane>=static_cast<int>(model.tracks().size()))return;
+        if(!model.selectPattern(draggedPatternId(details.description)))return;
+        if(!model.placePattern(lane,details.localPosition.x/beatWidth))return;
+        changed();
+    }
     void mouseDoubleClick(const juce::MouseEvent& e) override {if(const auto* c=hit(e.position)){model.selectPattern(c->pattern);if(edit)edit();}}
 };
 class ResizeGrip final : public juce::Component {
@@ -151,10 +174,15 @@ public:
         for (auto* c : std::initializer_list<juce::Component*>{&select,&mute,&solo,&level,&pan}) addAndMakeVisible(c);
         level.setSliderStyle(juce::Slider::LinearVertical); level.setTextBoxStyle(juce::Slider::TextBoxBelow,false,68,21); level.setRange(-60,6,0.1); level.setTextValueSuffix(" dB"); level.setDoubleClickReturnValue(true,0);
         level.setName("Track level, dB"); level.setTooltip("Track level (visual sketch only)");
-        level.onDragEnd = [this] { model.selectTrack(index); model.setLevel(level.getValue()); changed(); };
-        level.onValueChange = [this] { if (!level.isMouseButtonDown()) { model.selectTrack(index); model.setLevel(level.getValue()); if (changed) changed(); } };
+        // A drag tracks the value live but records exactly one history step on release;
+        // otherwise one fader gesture would consume the whole 64-step undo budget.
+        level.onDragStart = [this] { model.selectTrack(index); model.beginGesture(); };
+        level.onValueChange = [this] { model.selectTrack(index); model.previewLevel(level.getValue()); if (changed) changed(); };
+        level.onDragEnd = [this] { model.selectTrack(index); model.endGesture(); if (changed) changed(); };
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);pan.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);pan.setRange(-1,1,0.01);pan.setDoubleClickReturnValue(true,0);pan.setName("Channel pan");pan.setTooltip("Pan, MIDI workspace state only; no audio engine");
-        pan.onValueChange=[this]{model.selectTrack(index);model.setPan(pan.getValue());if(changed)changed();};
+        pan.onDragStart=[this]{model.selectTrack(index);model.beginGesture();};
+        pan.onValueChange=[this]{model.selectTrack(index);model.previewPan(pan.getValue());if(changed)changed();};
+        pan.onDragEnd=[this]{model.selectTrack(index);model.endGesture();if(changed)changed();};
         select.onClick = [this] { model.selectTrack(index); changed(); };
         mute.onClick = [this] { model.selectTrack(index); model.toggleMute(); changed(); };
         solo.onClick = [this] { model.selectTrack(index); model.toggleSolo(); changed(); };
@@ -417,6 +445,92 @@ bool WorkspaceView::keyPressed(const juce::KeyPress& key,juce::Component* source
     if(key.getKeyCode()==juce::KeyPress::returnKey&&source!=this)return false;
     return keyPressed(key);
 }
+namespace {
+juce::Component* findById(juce::Component& root, const juce::String& id) {
+    if (root.getComponentID() == id) return &root;
+    for (int n = 0; n < root.getNumChildComponents(); ++n)
+        if (auto* found = findById(*root.getChildComponent(n), id)) return found;
+    return nullptr;
+}
+juce::MouseEvent playlistEvent(juce::Component& target, juce::Point<float> position, int mods) {
+    return {juce::Desktop::getInstance().getMainMouseSource(), position, juce::ModifierKeys(mods), 1.0F,
+            0, 0, 0, 0, &target, &target, juce::Time::getCurrentTime(), position,
+            juce::Time::getCurrentTime(), 1, true};
+}
+} // namespace
+
+std::set<juce::String> WorkspaceView::interactiveControlIds() const {
+    // Every interactive surface carries a stable component ID, not only buttons: the
+    // zoom grips and the playlist are plain components, and filtering on Button made
+    // them unreachable to the GUI contract test.
+    std::set<juce::String> ids;
+    std::function<void(juce::Component&)> visit = [&](juce::Component& component) {
+        if (component.getComponentID().isNotEmpty()) ids.insert(component.getComponentID());
+        for (int n = 0; n < component.getNumChildComponents(); ++n) visit(*component.getChildComponent(n));
+    };
+    visit(const_cast<WorkspaceView&>(*this));
+    return ids;
+}
+
+juce::String WorkspaceView::runPlaylistContractTest() {
+    auto& i = *impl_;
+    impl_->refresh();
+    auto* playlist = findById(*this, playlistID);
+    if (playlist == nullptr) return "Playlist surface missing";
+    auto* canvas = dynamic_cast<juce::DragAndDropTarget*>(playlist);
+    if (canvas == nullptr) return "Playlist is not a drop target";
+    // Painting must work identically in both drag directions (and never silently no-op).
+    for (const bool reverse : {false, true}) {
+        perform(ShellAction::demo); // An empty session has no sources to paint with.
+        if (!i.model.addTrack("Paint lane")) return "Track creation failed";
+        impl_->refresh();
+        i.model.grid = 1.0;
+        const auto lane = i.model.tracks().size() - 1;
+        const auto before = i.model.tracks()[lane].clips.size();
+        const double anchor = reverse ? 20.0 : 4.0;
+        const double finish = reverse ? 4.0 : 20.0;
+        const auto y = static_cast<float>(lane * static_cast<std::size_t>(i.canvas.laneHeight)
+                                          + i.canvas.laneHeight / 2);
+        i.canvas.tool = Canvas::Tool::paint;
+        const auto down = juce::Point<float>{static_cast<float>(anchor * i.canvas.beatWidth), y};
+        const auto up = juce::Point<float>{static_cast<float>(finish * i.canvas.beatWidth), y};
+        i.canvas.mouseDown(playlistEvent(i.canvas, down, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseDrag(playlistEvent(i.canvas, up, juce::ModifierKeys::leftButtonModifier));
+        i.canvas.mouseUp(playlistEvent(i.canvas, up, juce::ModifierKeys::leftButtonModifier));
+        // Seeded source 1 is four beats, so beats 4..20 inclusive is five placements.
+        const auto placed = i.model.tracks()[lane].clips.size() - before;
+        if (placed != 5) return reverse ? "Reverse paint gesture painted nothing" : "Paint gesture failed";
+        perform(ShellAction::undo);
+        if (i.model.tracks()[lane].clips.size() != before) return "Paint gesture was not one undo step";
+    }
+    // Dropping a source places exactly one clip and selects it; out-of-range drops are ignored.
+    perform(ShellAction::demo);
+    impl_->refresh();
+    const auto lanes = i.model.tracks().size();
+    const int source = i.model.patterns().front().id;
+    juce::DragAndDropTarget::SourceDetails drop{
+        juce::String(patternDragPrefix) + juce::String(source), playlist,
+        juce::Point<int>{static_cast<int>(8 * i.canvas.beatWidth), static_cast<int>(i.canvas.laneHeight / 2)}};
+    if (!canvas->isInterestedInDragSource(drop)) return "Playlist rejected a valid pattern drag";
+    const auto before = i.model.tracks().front().clips.size();
+    canvas->itemDropped(drop);
+    if (i.model.tracks().front().clips.size() != before + 1) return "Pattern drop did not place a clip";
+    if (i.model.activePattern() != source) return "Pattern drop did not select the source";
+    juce::DragAndDropTarget::SourceDetails outside{
+        juce::String(patternDragPrefix) + juce::String(source), playlist,
+        juce::Point<int>{8, static_cast<int>((lanes + 3) * i.canvas.laneHeight)}};
+    const auto beforeOutside = i.model.tracks().front().clips.size();
+    canvas->itemDropped(outside);
+    if (i.model.tracks().front().clips.size() != beforeOutside) return "Out-of-range drop mutated the playlist";
+    juce::DragAndDropTarget::SourceDetails wrong{"not-a-pattern", playlist, {8, 8}};
+    if (canvas->isInterestedInDragSource(wrong)) return "Playlist accepted an unrelated drag";
+    juce::DragAndDropTarget::SourceDetails missing{
+        juce::String(patternDragPrefix) + "99999", playlist, {8, 8}};
+    if (canvas->isInterestedInDragSource(missing)) return "Playlist accepted a deleted source";
+    perform(ShellAction::demo);
+    return {};
+}
+
 juce::String WorkspaceView::runSmokeTest() {
     auto& i=*impl_;
     const auto clickIn=[](juce::Component& parent,const juce::String& id) {

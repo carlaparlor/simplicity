@@ -32,10 +32,18 @@ Prefer no installation? Extract **Simplicity-Portable.zip** and double-click
 **simplicity.exe**. It opens the native workspace directly—no console or
 PowerShell launcher. The demo is illustrative; audio output is not connected.
 
-These are **unsigned development test artifacts**, not a public commercial
-release. SmartScreen can warn/block them; never disable security protections.
-Commercial licensing/distribution terms and code signing await owner confirmation.
-No public releases are automatically published. Checksums are included.
+### Tagged releases
+
+Merged, gate-passing builds are published on the
+[Releases page](https://github.com/carlaparlor/simplicity/releases), triggered by a
+`vMAJOR.MINOR.PATCH` tag on a merge commit (see [the release steps](docs/workflow.md#releasing-tag-after-merge)).
+Each release reuses the binaries that Required gates already installed and launched,
+and ships `Simplicity-Setup.exe`, `Simplicity-Portable.zip` and `SHA256SUMS.txt`.
+
+These are **unsigned development previews**, not a commercial release. SmartScreen
+can warn/block them; never disable security protections. Commercial licensing terms
+for JUCE and the bundled font, and code signing, await owner confirmation — the
+release notes say so on every download.
 See [Windows installation, troubleshooting and removal](docs/windows-setup.md).
 
 ## Developing: one command

@@ -19,8 +19,9 @@
 
 JUCE is available under its commercial licence or AGPLv3 terms, subject to the
 upstream licence at the pinned commit. The owner selected the commercial / decide-later route on 2026-10-25.
-Installers may be prepared/tested but public releases remain on hold until the
-owner confirms suitable JUCE rights and Simplicity distribution terms.
+Installers are prepared/tested and published as GitHub Releases from tagged merge
+commits (ADR 0008), but that channel is **not** a commercial clearance: suitable JUCE
+rights and Simplicity distribution terms remain unconfirmed.
 Before distributing Simplicity, choose a
 compatible project licensing/distribution model and satisfy JUCE obligations.
 This repository intentionally does not invent the owner's licence choice or

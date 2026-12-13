@@ -24,9 +24,11 @@ int main() {
     CHECK(Workspace::snapped(1.2, -1) == 1.2); CHECK(Workspace::snapped(1.2, inf) == 1.2); CHECK(Workspace::snapped(1.2, 0.25) == 1.25);
     const int first = w.tracks()[0].clips[0].id;
     CHECK(w.selectClip(first)); CHECK(w.selectedTrack() == 0); CHECK(w.selectedClip() == first);
-    CHECK(!w.moveClip(first, nan)); CHECK(!w.moveClip(-1, 1)); CHECK(!w.moveClip(first, 0));
-    CHECK(w.moveClip(first, 3.2)); CHECK(w.clip(first)->beat == 3); CHECK(w.moveClip(first, -99)); CHECK(w.clip(first)->beat == 0);
-    CHECK(w.moveClip(first, 1000)); CHECK(w.clip(first)->beat == 48); CHECK(w.duplicateClip());
+    // One movement API only: the old dead moveClip() was removed so callers cannot
+    // pick between two disagreeing snapping/clamping contracts.
+    CHECK(!w.moveClipTo(first, 0, nan)); CHECK(!w.moveClipTo(first, -1, 3)); CHECK(!w.moveClipTo(first, 99, 3));
+    CHECK(w.moveClipTo(first, 0, 3.2)); CHECK(w.clip(first)->beat == 3); CHECK(w.moveClipTo(first, 0, -99)); CHECK(w.clip(first)->beat == 0);
+    CHECK(w.moveClipTo(first, 0, 1000)); CHECK(w.clip(first)->beat == 48); CHECK(w.duplicateClip());
     CHECK(w.clip(w.selectedClip())->beat == 48); CHECK(w.removeClip()); CHECK(!w.removeClip());
     CHECK(w.selectClip(w.tracks()[3].clips[0].id)); CHECK(w.selectedTrack() == 3);
     CHECK(w.seek(63)); CHECK(w.addClip()); CHECK(w.clip(w.selectedClip())->beat == 60); CHECK(w.clip(w.selectedClip())->length == 4);

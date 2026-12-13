@@ -31,6 +31,44 @@ def uncomment(text: str) -> str:
     return re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
 
 
+def registered_by_add_test(cmake: str, target: str) -> bool:
+    """True when an add_test names this target, directly or via a foreach list."""
+    for match in re.finditer(r"add_test\s*\(([^)]*)\)", cmake):
+        body = match.group(1)
+        if re.search(rf"\b{re.escape(target)}\b", body):
+            return True
+        if re.search(r"\$\{\w+\}", body):
+            for loop in re.finditer(r"foreach\s*\(\s*(\w+)\s+([^)]*)\)", cmake):
+                variable, items = loop.group(1), loop.group(2).split()
+                if f"${{{variable}}}" in body and target in items:
+                    return True
+    return False
+
+
+def find_test_registration(cmake_text: str, documented: str) -> bool:
+    """True if a documented CTest name exists, alone or as part of a longer suite name.
+
+    Docs name CTest entries (`gui_controls_and_render`), not necessarily binaries, so
+    accept an exact NAME plus the `_test` naming used by the native suites.
+    """
+    code = cmake_code(cmake_text)
+    names = set(re.findall(r"(?m)^\s*add_test\(\s*NAME\s+(\S+)", code))
+    # foreach-registered names resolve to their list items.
+    for match in re.finditer(r"add_test\s*\(([^)]*)\)", code):
+        body = match.group(1)
+        if re.search(r"\$\{\w+\}", body):
+            for loop in re.finditer(r"foreach\s*\(\s*(\w+)\s+([^)]*)\)", code):
+                variable, items = loop.group(1), loop.group(2).split()
+                if f"${{{variable}}}" in body:
+                    names.update(items)
+    return documented in names
+
+
+def cmake_code(text: str) -> str:
+    """Strip CMake `#` comments so commented-out targets are not evidence."""
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
 def validate(root: Path) -> list[str]:
     errors: list[str] = []
     try:
@@ -99,8 +137,22 @@ def validate(root: Path) -> list[str]:
             for test in config["tests"]:
                 if not test.startswith("tests/") or ".." in Path(test).parts or not (root / test).is_file():
                     errors.append(f"{name}: missing/invalid test {test}")
-                elif Path(test).name not in (root / "tests/CMakeLists.txt").read_text():
-                    errors.append(f"{name}: test not wired into CMake: {test}")
+                    continue
+                # A filename in a comment does not register a test: require the real
+                # add_executable(...) + add_test(...) pair for this source.
+                filename = Path(test).name
+                ctest = cmake_code((root / "tests/CMakeLists.txt").read_text())
+                # Match the target that owns this exact source, then require a matching
+                # add_test for that target: a source name appearing in another target's
+                # arguments (or in a comment) is not evidence of a registered test.
+                # add_test may follow directly or (as for the shared compile loop) be
+                # registered inside a foreach.
+                targets = re.findall(rf"(?m)^\s*add_executable\(\s*(\S+)[^)\n]*\b{re.escape(filename)}\b",
+                                     ctest)
+                if not targets:
+                    errors.append(f"{name}: test has no add_executable: {test}")
+                elif not any(registered_by_add_test(ctest, target) for target in targets):
+                    errors.append(f"{name}: test has no add_test COMMAND {targets[0]}: {test}")
         for path in root.rglob("*"):
             relative = path.relative_to(root)
             if any(part.startswith(".") or part.startswith("build") or part in {"__pycache__", "coverage"}
@@ -176,6 +228,29 @@ def validate(root: Path) -> list[str]:
             for fragment in fragments:
                 if fragment not in text:
                     errors.append(f"Windows setup contract missing in {filename}: {fragment}")
+        # Releases are tag-only and verification-only (ADR 0008). These witnesses stop
+        # the publisher from becoming an unverified, rebuild-based or force-moving path.
+        release_file = root / ".github/workflows/release.yml"
+        if not release_file.is_file():
+            errors.append("Release workflow missing: .github/workflows/release.yml")
+        else:
+            release = release_file.read_text()
+            release_header = release.split("jobs:")[0]
+            for fragment in ("'v*'", "workflow_dispatch:", "contents: write",
+                             "repos/${{ github.repository }}/actions/workflows/quality.yml/runs?head_sha=",
+                             "name: Simplicity-Windows-x64-development",
+                             "merge-base --is-ancestor", "gh release create"):
+                if fragment not in release:
+                    errors.append(f"Release workflow contract missing: {fragment}")
+            if "permissions:\n  contents: read" not in release_header:
+                errors.append("Release workflow default permission must be contents: read")
+            if release.count("contents: write") != 1:
+                errors.append("Only the publish job may have contents: write")
+            if "setup.cmd" in release:
+                errors.append("Release must reuse the verified run's artifact, not rebuild")
+            for forbidden in ("--clobber", "gh release delete", "git push --force"):
+                if forbidden in release:
+                    errors.append(f"Releases are immutable; workflows must not use {forbidden}")
         presets = json.loads((root / "CMakePresets.json").read_text())
         windows = next(p for p in presets["configurePresets"] if p["name"] == "windows")
         if (windows["architecture"] != "x64" or windows["generator"] != "Visual Studio 17 2022"
@@ -188,17 +263,51 @@ def validate(root: Path) -> list[str]:
                 errors.append(f"GUI dependency isolation contract missing: {fragment}")
         if "WIN32 main.cpp" not in (root / "app/CMakeLists.txt").read_text():
             errors.append("Windows product must use the native GUI subsystem, not a console launcher")
-        if "gui_controls_and_render" not in (root / "tests/CMakeLists.txt").read_text():
+        tests_cmake = (root / "tests/CMakeLists.txt").read_text()
+        app_cmake = (root / "app/CMakeLists.txt").read_text()
+        if "gui_controls_and_render" not in tests_cmake:
             errors.append("Native GUI controls/render gate missing")
+        # Every CTest the documentation names must be registered, or the docs claim gates
+        # that never run. Registration may live in tests/ or app/ CMakeLists.
+        registered = tests_cmake + app_cmake
+        documented_tests = set(re.findall(r"`([a-z][a-z0-9_]*_test|[a-z]+_controls_and_render|[a-z]+_application)`",
+                                          "\n".join(p.read_text() for p in [*(root / "docs").rglob("*.md"),
+                                                                            root / "README.md"])))
+        for documented in sorted(documented_tests):
+            if documented == "add_test":
+                continue  # Prose about the CMake command, not a test target.
+            if not find_test_registration(registered, documented):
+                errors.append(f"Documented test target is not registered in CTest: {documented}")
         protection = json.loads((root / ".github/branch-protection.json").read_text())
         if (protection["required_status_checks"] != {"strict": True, "contexts": ["Required gates"]}
                 or protection["enforce_admins"] is not True
                 or protection["allow_force_pushes"] is not False
                 or protection["allow_deletions"] is not False):
             errors.append("Branch protection payload weakened (server application still requires owner access)")
-        for doc in ("AGENTS.md", "docs/workflow.md", ".github/pull_request_template.md"):
+        # The checked-in JSON is a request, not evidence. Without this marker a human
+        # could read the repository as "protected" when the API call was never applied.
+        # Prose wraps, so compare on collapsed whitespace rather than raw lines.
+        workflow_doc = " ".join((root / "docs/workflow.md").read_text().split())
+        if "not verified/enabled by this implementation" not in workflow_doc:
+            errors.append("docs/workflow.md must keep the unverified branch-protection disclosure")
+        readme = (root / "README.md").read_text()
+        if "server setup and the current permission limitation" not in readme:
+            errors.append("README must keep the branch-protection limitation disclosure")
+        for doc in ("AGENTS.md", "docs/workflow.md", ".github/pull_request_template.md",
+                    "CONTRIBUTING.md", "tools/check_release.py", "tools/render_release_notes.py",
+                    "tests/test_release_policy.py"):
             if not (root / doc).is_file():
                 errors.append(f"Workflow contract missing: {doc}")
+        # The release decision itself is a contract: documentation may only claim
+        # releases are automated when the tag workflow and its ADR exist.
+        readme_state = (root / "README.md").read_text()
+        if "No public releases are automatically published" in readme_state and release_file.is_file():
+            errors.append("README still claims releases are not automated while release.yml exists")
+        if "/releases" not in readme_state:
+            errors.append("README must point at the Releases page for tagged previews")
+        adr = root / "docs/adr/0008-tag-triggered-verified-releases.md"
+        if not adr.is_file() or "tag is a request" not in adr.read_text():
+            errors.append("Release policy requires ADR 0008 (tag is a request, not an authority)")
         cmake = (root / "CMakeLists.txt").read_text()
         for name in modules:
             if f"add_subdirectory(modules/{name})" not in cmake:

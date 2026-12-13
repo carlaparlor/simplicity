@@ -41,7 +41,8 @@
       "external": [],
       "tests": [
         "tests/workspace_test.cpp",
-        "tests/pattern_test.cpp"
+        "tests/pattern_test.cpp",
+        "tests/state_invariants_test.cpp"
       ]
     },
     "gui": {

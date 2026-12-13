@@ -21,9 +21,11 @@ class PolicyFixture(unittest.TestCase):
         for name in ("modules", "architecture", "docs", "tests", "app", ".github", "packaging", "cmake", "tools"):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(ROOT / "CMakeLists.txt", self.root)
+        shutil.copy(ROOT / "README.md", self.root)
         shutil.copy(ROOT / "AGENTS.md", self.root)
         shutil.copy(ROOT / "setup.cmd", self.root)
         shutil.copy(ROOT / "CMakePresets.json", self.root)
+        shutil.copy(ROOT / "CONTRIBUTING.md", self.root)
 
     def write(self, name, text):
         path = self.root / name
@@ -122,7 +124,33 @@ class ArchitectureTests(PolicyFixture):
     def test_test_not_wired(self):
         path = self.root / "tests/CMakeLists.txt"
         path.write_text(path.read_text().replace("engine_test.cpp", "nonexistent.cpp"))
-        self.rejected("test not wired")
+        self.rejected("no add_executable")
+
+    def test_comment_mention_is_not_test_wiring(self):
+        # A filename in a comment must not satisfy the "wired into CMake" evidence.
+        path = self.root / "tests/CMakeLists.txt"
+        path.write_text(path.read_text().replace("add_executable(core_test core_test.cpp)",
+                                                 "# add_executable(core_test core_test.cpp)"))
+        self.rejected("no add_executable: tests/core_test.cpp")
+
+    def test_source_in_another_target_is_not_this_tests_wiring(self):
+        # Reusing the source in a different target does not register this module's test.
+        path = self.root / "tests/CMakeLists.txt"
+        path.write_text(path.read_text().replace("add_executable(core_test core_test.cpp)",
+                                                 "add_executable(unrelated core_test.cpp)")
+                        .replace("foreach(test core_test ", "foreach(test "))
+        self.rejected("no add_test COMMAND unrelated")
+
+    def test_documented_test_target_must_exist(self):
+        # Documentation claiming an unregistered test is a false gate claim.
+        doc = self.root / "docs/testing.md"
+        doc.write_text(doc.read_text() + "\n`ghost_suite_test` is required.\n")
+        self.rejected("Documented test target is not registered")
+
+    def test_protection_limitation_disclosure_required(self):
+        doc = self.root / "docs/workflow.md"
+        doc.write_text(doc.read_text().replace("not verified/enabled by this\nimplementation", "fully enabled"))
+        self.rejected("unverified branch-protection disclosure")
 
     def test_duplicate_header(self):
         self.write("modules/engine/include/simplicity/core.h", "#pragma once\n")
