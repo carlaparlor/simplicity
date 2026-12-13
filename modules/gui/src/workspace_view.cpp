@@ -88,7 +88,7 @@ public:
         if(const auto* found=hit(e.position)){const auto c=*found;model.selectClip(c.id);model.selectPattern(c.pattern);
             if(e.mods.isRightButtonDown() || tool==Tool::erase){model.removeClip();changed();return;}
             if(tool==Tool::mute){model.toggleClipMute(c.id);changed();return;}
-            if(tool==Tool::slice){model.sliceClip(c.id,Workspace::snapped(at,model.grid));changed();return;}
+            if(tool==Tool::slice){model.sliceClip(c.id,snapAt(at));changed();return;}
             dragged=c.id;dragStart=c.beat;preview=c.beat;previewLength=c.length;cloning=e.mods.isShiftDown();
             dragGrabOffset=e.position.x-static_cast<float>(c.beat*beatWidth);
             const int row=model.clipLane(c.id);
@@ -106,7 +106,7 @@ public:
         if(e.mods.isRightButtonDown()){model.seek(at);changed();return;}
         if(tool==Tool::draw || tool==Tool::paint){
             // Arm a stroke; it only becomes an edit once the cursor actually moves.
-            painting=true;paintAnchor=Workspace::snapped(at,model.grid);stroke={paintAnchor};
+            painting=true;paintAnchor=snapAt(at);stroke={paintAnchor};
         } else model.seek(at);
         changed();
     }
@@ -130,7 +130,7 @@ public:
             // Repeats follow the drag in either direction from the fixed anchor, so a
             // right-to-left stroke paints the same span as a left-to-right one.
             const double length=static_cast<double>(p->length)/96;const double limit=Workspace::duration-length;
-            const double end=Workspace::snapped(e.position.x/beatWidth,model.grid);stroke.clear();
+            const double end=snapAt(e.position.x/beatWidth);stroke.clear();
             if(end>=paintAnchor)for(double at=paintAnchor;at<=end && at<=limit;at+=length)stroke.push_back(at);
             else for(double at=paintAnchor;at>=end && at>=0;at-=length)stroke.push_back(at);
             repaint();return;}
@@ -139,7 +139,16 @@ public:
             // clip stays under the cursor and a 2 px wobble does not teleport it.
             const double target=e.position.x-dragGrabOffset;
             const double delta=e.getDistanceFromDragStartX()/beatWidth;
-            const auto value=freeSnap?target/beatWidth:Workspace::snapped(target/beatWidth,model.grid);if(trimming)previewLength=std::clamp(freeSnap?c->length+delta:Workspace::snapped(c->length+delta,model.grid),0.25,Workspace::duration-c->beat);else{preview=std::clamp(value,0.0,Workspace::duration-c->length);targetRow=std::clamp(e.y/laneHeight,0,static_cast<int>(model.tracks().size())-1);}repaint();}
+            const auto value=freeSnap?target/beatWidth:snapAt(target/beatWidth);
+            if(trimming){
+                // Editing a length must snap the resulting edge, not the delta.
+                const double edge=c->beat+c->length+delta;
+                previewLength=std::clamp((freeSnap?c->length+delta:snapAt(edge)-c->beat),0.25,Workspace::duration-c->beat);
+            } else {
+                preview=std::clamp(value,0.0,Workspace::duration-c->length);
+                targetRow=std::clamp(e.y/laneHeight,0,static_cast<int>(model.tracks().size())-1);
+            }
+            repaint();}
     }
     void mouseUp(const juce::MouseEvent&) override {
         if(panning){panning=false;return;}
@@ -157,6 +166,11 @@ public:
         if(e.mods.isCtrlDown()){if(zoomAt)zoomAt(wheel.deltaY>0?1.25:0.8,static_cast<double>(e.position.x)/std::max(1,getWidth()));}
         else if(e.mods.isAltDown()){if(heightZoom)heightZoom(wheel.deltaY>0?1.1:1/1.1);}
         else juce::Component::mouseWheelMove(e,wheel);
+    }
+    // model.grid is the snap *width* in beats (4, 0.5, 0.25, 0 = off), so quantising to it
+    // is snapped(beat, width). Passing it as a step would divide by the grid instead.
+    double snapAt(double beat) const {
+        return model.grid>0?Workspace::snapped(beat,model.grid):beat;
     }
     // A stroke exists only once the cursor has left the press point by a few pixels.
     bool strokeMovedEnough(const juce::MouseEvent& e) const {
@@ -562,6 +576,8 @@ juce::String WorkspaceView::runPlaylistContractTest() {
         perform(ShellAction::demo); // An empty session has no sources to paint with.
         if (!i.model.addTrack("Paint lane")) return "Track creation failed";
         impl_->refresh();
+        // The snap width is what the gesture quantises to, so pin it to one beat instead of
+        // inheriting the toolbar default and depending on where the pointer lands.
         i.model.grid = 1.0;
         const auto lane = i.model.tracks().size() - 1;
         const auto before = i.model.tracks()[lane].clips.size();
