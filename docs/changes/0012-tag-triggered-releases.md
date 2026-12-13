@@ -101,6 +101,10 @@ GitHub here; only its YAML structure and the Python gates were exercised.
   and UBSan`, `Internal analysis — first-party coverage`.
 - `actions/upload-artifact` and `actions/checkout` still target Node.js 20, which GitHub
   warns about (forced onto Node 24). Not changed here; it needs a pinned-version bump.
+- Second run (head `dc77928`), all gates green: `Architecture and workflow policy`,
+  `Windows x64 (Debug)`, `Windows x64 (Release)`,
+  `Windows installer and portable verification` (4m33s, so the installer/portable
+  lifecycle ran on a real build) and both internal-analysis jobs. Merged as PR #11.
 
 ## Known limitations / not verified here
 
