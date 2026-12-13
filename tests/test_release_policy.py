@@ -249,6 +249,14 @@ class WorkflowContractTests(unittest.TestCase):
 
 
 class RepositoryReleaseStateTests(unittest.TestCase):
+    def test_every_tag_on_record_is_a_release_number(self):
+        # Tags must never carry suffixes even while a failed release's tag stays on record.
+        result = subprocess.run(["git", "tag", "--list", "v*"], cwd=ROOT, text=True,
+                                capture_output=True, check=False)
+        for tag in result.stdout.split():
+            with self.subTest(tag=tag):
+                self.assertIsNotNone(release.parse_tag(tag))
+
     def test_project_version_is_a_plain_release_number(self):
         # A tag must be constructible from the version alone (no suffix, no prerelease).
         version = release.project_version((ROOT / "CMakeLists.txt").read_text())
