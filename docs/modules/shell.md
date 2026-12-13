@@ -7,6 +7,10 @@ and visual transport. This is not an audio graph or a persistence/session format
 Limits: 24 tracks, 64 clips/track, 16 bars of 4/4, tempo 40–240, level -60 to +6 dB,
 48-byte names and 64 undo states. Clips may overlap and reference actual note
 sources; no audio buffers, devices or MIDI I/O exist.
+Undo/redo history is bounded by depth **and** by approximate bytes
+(`Workspace::maxUndoBytes`, 32 MiB): the oldest steps are discarded first, so a
+session at the documented caps cannot retain unbounded snapshot memory. The newest
+step is always kept so the last edit stays reversible.
 Failed edits retain state, do not consume undo. Selection and transport are not
 undo commands. Restoring an edit restores its selection; transport stays separate.
 
@@ -16,19 +20,40 @@ C++ standard library only. No JUCE, engine, device, storage or SDK dependency.
 ## Threading
 Single UI-thread owner. Allocates/copies bounded state on edits; never call from
 an audio callback. advance is a visual wall-clock animation, not audio scheduling.
-Stalls over 60 seconds are bounded; Stop resets position, loop wraps SONG’s 16 bars or PAT’s active source.
+Stalls over 60 seconds are bounded; Stop resets position, loop wraps SONG’s 16 bars or
+PAT’s active source. seek() clamps to the same transport length as loop/end handling,
+so PAT never records a position past its source.
+
+Continuous controls use a **gesture**: `beginGesture()` captures the pre-drag state,
+`previewLevel()`/`previewPan()` update the live value without touching history, and
+`endGesture()` records at most one undo step (and none if nothing changed). Gestures
+never nest, and undo/redo cancel an in-flight gesture. Outside a gesture the preview
+calls behave exactly like the undoable setters. In the GUI the fader and pan knob use
+this API so one drag costs one undo step instead of consuming the whole budget.
 
 ## Tests
 `tests/workspace_test.cpp`: valid/invalid/boundary edits, selection, snap, NaN/Inf,
 loop/end behavior, pause/stop/seek, capacity, undo/redo and branching history.
 `tests/pattern_test.cpp`: source/note validation and capacities, linked versus unique
 edits, duration editing, paint atomicity, offset slicing, placements, pan and PAT
-looping, with undo/redo. Runs on Windows Debug/Release and under internal ASan/UBSan/coverage.
+looping, with undo/redo.
+`tests/state_invariants_test.cpp`: a fixed-seed randomized walk over the whole editing
+API that re-checks every model invariant after each operation (unique ids, no dangling
+source references, clips inside the workspace, valid selection, bounded history), plus
+the history byte ceiling, PAT-vs-SONG seek clamping, paint selection, UTF-8-safe copy
+names and one-undo-step fader/knob gestures.
+All three run on Windows Debug/Release and under internal ASan/UBSan/coverage.
 
 ## Extension points
 Future real session/command services should replace sketch state behind explicit
 adapters, not make UI components audio-thread owners. No project save or stable
 serialized format is promised. Do not interpret sketch levels as engine gain.
+
+There is exactly one clip-movement API (`moveClipTo`). A second, untested `moveClip`
+overload was removed because it disagreed with `moveClipTo` about snapping and
+lane handling; do not reintroduce parallel mutators with different semantics.
+Undo snapshots are whole-state copies; if sessions grow, replace them with a
+command/delta log behind the same public API rather than widening the byte ceiling.
 
 ## Pattern editing milestone
 Pattern sources (max 128) contain up to 512 integer-tick notes (96 ticks/beat,

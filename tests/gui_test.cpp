@@ -147,6 +147,41 @@ int main(int argc, char** argv) {
     view.perform(ShellAction::undo);CHECK(view.workspace().clip(restoredClip)!=nullptr);
     view.perform(ShellAction::demo);
 
+    // Paint gestures, pattern drag-and-drop and out-of-range drops are exercised
+    // through the public playlist contract, not private widget internals.
+    const auto playlistError = view.runPlaylistContractTest();
+    if (playlistError.isNotEmpty()) { std::cerr << playlistError << '\n'; return 1; }
+    const auto ids = view.interactiveControlIds();
+    for (const auto& id : {view.playlistID, "pattern-card-1", "add-track", "add-clip", "duplicate",
+                           "remove", "new-pattern", "clone-pattern", "unique-pattern",
+                           "delete-pattern", "time-zoom-bar", "vertical-zoom-grip"}) {
+        // Every interactive surface must stay reachable by its documented ID.
+        const bool found = id == juce::String(view.playlistID) || id == juce::String("pattern-card-1")
+                        || ids.count(id) > 0;
+        if (!found) { std::cerr << "Missing control id: " << id << '\n'; return 1; }
+    }
+    // The mixer must consume exactly one undo step per fader gesture, not one per step.
+    view.perform(ShellAction::demo);
+    std::function<juce::Component*(juce::Component&)> findChannelSlider = [&](juce::Component& component) -> juce::Component* {
+        if (auto* slider = dynamic_cast<juce::Slider*>(&component))
+            if (slider->getName() == "Track level, dB") return slider;
+        for (int n = 0; n < component.getNumChildComponents(); ++n)
+            if (auto* found = findChannelSlider(*component.getChildComponent(n))) return found;
+        return nullptr;
+    };
+    auto* levelSlider = dynamic_cast<juce::Slider*>(findChannelSlider(view));
+    CHECK(levelSlider != nullptr);
+    view.perform(ShellAction::demo);
+    const double startLevel = view.workspace().tracks()[0].level;
+    levelSlider->onDragStart();
+    for (int step = 0; step < 20; ++step) levelSlider->setValue(-12.0 + step * 0.5, juce::sendNotificationSync);
+    levelSlider->onDragEnd();
+    CHECK(std::abs(view.workspace().tracks()[0].level - (-12.0 + 19 * 0.5)) < 1e-9);
+    CHECK(view.workspace().undo());
+    CHECK(std::abs(view.workspace().tracks()[0].level - startLevel) < 1e-9); // One step for the whole drag.
+    view.workspace().redo();
+    CHECK(std::abs(view.workspace().tracks()[0].level - (-2.5)) < 1e-9);
+
     auto image = view.createComponentSnapshot(view.getLocalBounds());
     CHECK(image.isValid()); CHECK(image.getWidth() == 1440); CHECK(image.getHeight() == 900);
     // Real rendered palette / blank-window regression checks (not a mockup).

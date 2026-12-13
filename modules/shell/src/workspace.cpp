@@ -5,16 +5,45 @@
 
 namespace simplicity {
 namespace {
-bool validName(const std::string& name) { return !name.empty() && name.size() <= 48 && name.find_first_not_of(' ') != std::string::npos; }
+bool validName(const std::string& name) { return !name.empty() && name.size() <= Workspace::maxNameBytes && name.find_first_not_of(' ') != std::string::npos; }
 }
 Workspace::Workspace() { resetDemo(); undo_.clear(); }
 bool Workspace::hasTrack() const noexcept { return state_.selectedTrack >= 0 && state_.selectedTrack < static_cast<int>(state_.tracks.size()); }
-void Workspace::remember() {
-    if (undo_.size() == 64) undo_.erase(undo_.begin());
-    undo_.push_back(state_);
+std::size_t Workspace::snapshotBytes(const State& state) const noexcept {
+    // Approximate owned bytes: enough to bound history, not a heap profiler.
+    std::size_t bytes = sizeof(State) + state.title.capacity();
+    bytes += state.patterns.capacity() * sizeof(Pattern);
+    for (const auto& pattern : state.patterns) bytes += pattern.name.capacity() + pattern.notes.capacity() * sizeof(PatternNote);
+    bytes += state.tracks.capacity() * sizeof(SketchTrack);
+    for (const auto& track : state.tracks) bytes += track.name.capacity() + track.clips.capacity() * sizeof(SketchClip);
+    return bytes;
+}
+std::size_t Workspace::historyBytes() const noexcept {
+    std::size_t bytes = 0;
+    for (const auto& state : undo_) bytes += snapshotBytes(state);
+    for (const auto& state : redo_) bytes += snapshotBytes(state);
+    return bytes;
+}
+void Workspace::pushHistory(const State& snapshot) {
+    // Depth and memory are both bounded; the oldest steps go first. The step being
+    // recorded is always kept so the most recent edit stays reversible.
+    const std::size_t bytes = snapshotBytes(snapshot);
+    while (!undo_.empty() && (undo_.size() >= maxUndoDepth || undoBytes_ + bytes > maxUndoBytes)) {
+        undoBytes_ -= snapshotBytes(undo_.front());
+        undo_.erase(undo_.begin());
+    }
+    undo_.push_back(snapshot);
+    undoBytes_ += bytes;
     redo_.clear();
 }
-void Workspace::newSession() { remember(); state_ = {}; stop(); }
+void Workspace::remember() {
+    // A gesture owns the next history step: edits made mid-drag fold into it instead
+    // of consuming one snapshot each. The gesture is over once it ends.
+    if (gesture_ != nullptr) return;
+    pushHistory(state_);
+}
+
+void Workspace::newSession() { remember(); state_ = {}; gesture_.reset(); stop(); }
 void Workspace::resetDemo() {
     remember(); state_ = {}; state_.title = "Late hours";
     seedPatterns();
@@ -77,6 +106,37 @@ bool Workspace::setPan(double pan) {
     if(!hasTrack() || !std::isfinite(pan) || pan < -1 || pan > 1 || state_.tracks[static_cast<std::size_t>(state_.selectedTrack)].pan==pan) return false;
     remember(); state_.tracks[static_cast<std::size_t>(state_.selectedTrack)].pan=pan; return true;
 }
+void Workspace::beginGesture() noexcept {
+    if (gesture_ == nullptr) gesture_ = std::make_unique<State>(state_); // Never nest.
+}
+
+bool Workspace::endGesture() {
+    if (gesture_ == nullptr) return false;
+    auto start = std::move(gesture_);
+    gesture_.reset();
+    if (*start == state_) return false; // No change: consume no undo step.
+    pushHistory(*start);
+    return true;
+}
+
+bool Workspace::previewLevel(double level) {
+    if (!gestureActive()) return setLevel(level);
+    if (!hasTrack() || !std::isfinite(level) || level < -60 || level > 6) return false;
+    auto& track = state_.tracks[static_cast<std::size_t>(state_.selectedTrack)];
+    if (track.level == level) return false;
+    track.level = level; // Live value, no history until endGesture().
+    return true;
+}
+
+bool Workspace::previewPan(double pan) {
+    if (!gestureActive()) return setPan(pan);
+    if (!hasTrack() || !std::isfinite(pan) || pan < -1 || pan > 1) return false;
+    auto& track = state_.tracks[static_cast<std::size_t>(state_.selectedTrack)];
+    if (track.pan == pan) return false;
+    track.pan = pan;
+    return true;
+}
+
 bool Workspace::toggleMute() {
     if (!hasTrack()) return false;
     remember(); auto& track = state_.tracks[static_cast<std::size_t>(state_.selectedTrack)]; track.muted = !track.muted; return true;
@@ -102,15 +162,6 @@ double Workspace::snapped(double beat, double grid) noexcept {
     if (!std::isfinite(grid) || grid <= 0) return beat;
     return std::round(beat / grid) * grid;
 }
-bool Workspace::moveClip(int id, double beat) {
-    const auto* found = clip(id);
-    if (!found || !std::isfinite(beat)) return false;
-    const double target = std::clamp(snapped(beat, grid), 0.0, duration - found->length);
-    if (target == found->beat) return false;
-    remember();
-    for (auto& track : state_.tracks) for (auto& c : track.clips) if (c.id == id) c.beat = target;
-    return true;
-}
 bool Workspace::duplicateClip() {
     const auto* found = clip(state_.selectedClip);
     if (!found || !hasTrack()) return false;
@@ -125,18 +176,27 @@ bool Workspace::removeClip() {
     std::erase_if(clips, [this](const auto& c) { return c.id == state_.selectedClip; }); state_.selectedClip = 0; return true;
 }
 bool Workspace::undo() {
+    gesture_.reset(); // History navigation always cancels an in-progress gesture.
     if (undo_.empty()) return false;
+    undoBytes_ -= snapshotBytes(undo_.back());
     redo_.push_back(state_); state_ = std::move(undo_.back()); undo_.pop_back(); return true;
 }
 bool Workspace::redo() {
+    gesture_.reset();
     if (redo_.empty()) return false;
-    undo_.push_back(state_); state_ = std::move(redo_.back()); redo_.pop_back(); return true;
+    undo_.push_back(state_); undoBytes_ += snapshotBytes(undo_.back()); state_ = std::move(redo_.back()); redo_.pop_back(); return true;
 }
 void Workspace::togglePlay() noexcept { if (position_ >= transportLength()) position_ = 0; playing_ = !playing_; }
 void Workspace::stop() noexcept { playing_ = false; position_ = 0; }
 bool Workspace::seek(double beat) noexcept {
     if (!std::isfinite(beat)) return false;
-    position_ = std::clamp(beat, 0.0, duration); return true;
+    // PAT mode has a shorter transport than the 16-bar song; clamping to `duration`
+    // would let seek() land past the loop end and silently snap back on play.
+    position_ = std::clamp(beat, 0.0, transportLength()); return true;
+}
+double Workspace::transportLength() const noexcept {
+    const auto* p=pattern(state_.activePattern);
+    return patternMode && p ? static_cast<double>(p->length)/ticksPerBeat : duration;
 }
 void Workspace::advance(double seconds) noexcept {
     if (!playing_ || !std::isfinite(seconds) || seconds <= 0) return;

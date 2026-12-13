@@ -17,8 +17,9 @@ Constructing/resizing AudioBuffer is performed outside processing.
 
 ## Tests
 `tests/juce_adapter_test.cpp`: actual JUCE buffers, channels, empty and oversized
-blocks, gain failures and preparation recovery. `juce_bootstrap` links/runs the
-headless application. Not a mock JUCE replacement.
+blocks, gain failures and preparation recovery. It links the real pinned
+`juce::juce_audio_basics` module, so it is a genuine integration test; there is no
+separate mock-JUCE or bootstrap binary.
 
 ## Extension points
 Keep future device callbacks, plugin hosting and GUI adaptation in focused edge

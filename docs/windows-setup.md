@@ -34,8 +34,10 @@ installer are follow-up work after the owner confirms licensing/signing.
 4. Alternatively extract `Simplicity-Portable.zip` into a writable folder and run
    `simplicity.exe`. It opens the native GUI directly with no console.
 
-Expected now: a dark workspace with transport, browser, arrangement, inspector
-and mixer. Demo clips are illustrative; no sound/recording/project saving exists.
+Expected now: a dark workspace with a File/Edit/View/Help menu bar, transport,
+browser on the left, playlist, reusable patterns on the right and a mixer / rack /
+piano-roll dock (no inspector—it was removed). Demo clips illustrate the workflow;
+no sound, recording or project saving exists.
 Use ? for shortcuts and preview limitations. If launch fails, retain the artifact
 commit and Windows error/crash details. Test mode produces explicit JSON reports.
 

@@ -72,15 +72,24 @@ it is not included in the C++ coverage percentage.
   null descriptors, old/extended sizes, mismatched ABI; actual callback invocation.
 - JUCE adapter: planar channel mapping, invalid dimensions with no partial writes,
   zero buffers, gain errors and failed/recovered preparation.
-- bootstrap: links/runs actual pinned JUCE modules (not mocks).
+- juce_adapter: links/runs the actual pinned JUCE module (not a mock), see above.
+- shell state invariants: fixed-seed randomized editing walk with per-operation model
+  checks, undo-history byte ceiling, PAT/SONG seek clamping, UTF-8-safe copy names and
+  one-step fader gestures (`tests/state_invariants_test.cpp`).
 - architecture: valid repository plus deliberate forbidden dependency, cycle,
-  bypass, missing-doc/test and change-evidence mutations.
+  bypass, missing-doc/test and change-evidence mutations. Test wiring must be a real
+  `add_executable` plus test-registration pair (commented-out lines do not count), and every
+  test target named in the documentation must actually be registered in CTest.
 
 ## GUI suites / user acceptance
 
-Windows adds `workspace_test`, `gui_controls_and_render` and `gui_application`.
-The render test writes a real JUCE PNG; native process smoke mode validates the
-same controls and produces a JSON report with a CI timeout. Installer and portable
+Windows adds `workspace_test`, `state_invariants_test` and the GUI suite
+`gui_controls_and_render` (from `tests/gui_test.cpp`) plus `gui_application`.
+The render test writes a real JUCE PNG and also drives the public playlist contract
+(`runPlaylistContractTest`) for paint gestures in both directions, accepted/rejected
+pattern drops and one-undo-step fader drags. Native process smoke mode validates the
+same controls and produces a JSON report with a CI timeout; `--smoke-test` accepts
+`--report <path>` or `--report=<path>` and exits 2 without a path. Installer and portable
 lifecycle tests run that native process from installed/extracted paths, verify the
 shortcut targets the GUI executable directly and still test static runtime/privileges.
 Native rendering tests exercise state binding and three sizes, not complete pointer,

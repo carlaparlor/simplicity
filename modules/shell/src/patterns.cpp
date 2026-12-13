@@ -4,7 +4,17 @@
 
 namespace simplicity {
 namespace {
-bool named(const std::string& s) { return !s.empty() && s.size()<=48 && s.find_first_not_of(' ')!=std::string::npos; }
+bool named(const std::string& s) { return !s.empty() && s.size()<=Workspace::maxNameBytes && s.find_first_not_of(' ')!=std::string::npos; }
+// Truncate whole UTF-8 codepoints, then append the suffix, so a copied name stays
+// valid UTF-8 and within the same limit the user-facing rename enforces.
+std::string copyName(std::string name) {
+    const std::string suffix{" copy"};
+    while (!name.empty() && name.size()+suffix.size()>Workspace::maxNameBytes) {
+        name.pop_back();
+        while (!name.empty() && (static_cast<unsigned char>(name.back()) & 0xC0U)==0x80U) name.pop_back();
+    }
+    return name+suffix;
+}
 }
 const Pattern* Workspace::pattern(int id) const noexcept {
     for (const auto& p:state_.patterns) if(p.id==id) return &p;
@@ -28,7 +38,7 @@ bool Workspace::renamePattern(std::string name) {
 bool Workspace::clonePattern() {
     const auto* p=pattern(state_.activePattern);
     if(!p || state_.patterns.size()>=maxPatterns) return false;
-    auto copy=*p; copy.name=copy.name.substr(0,43)+" copy";
+    auto copy=*p; copy.name=copyName(copy.name);
     remember(); copy.id=state_.nextPattern++; state_.activePattern=copy.id; state_.patterns.push_back(std::move(copy)); return true;
 }
 bool Workspace::deletePattern() {
@@ -41,7 +51,7 @@ bool Workspace::makeUnique() {
     const auto* c=clip(state_.selectedClip);
     if(!c || state_.patterns.size()>=maxPatterns) return false;
     const auto* p=pattern(c->pattern);
-    auto copy=*p; copy.name=copy.name.substr(0,43)+" copy";
+    auto copy=*p; copy.name=copyName(copy.name);
     remember(); copy.id=state_.nextPattern++; state_.activePattern=copy.id;
     for(auto& t:state_.tracks) for(auto& target:t.clips) if(target.id==state_.selectedClip) target.pattern=copy.id;
     state_.patterns.push_back(std::move(copy)); return true;
@@ -70,17 +80,18 @@ bool Workspace::paintPattern(int lane,const std::vector<double>& beats) {
     if(!p || lane<0 || lane>=static_cast<int>(state_.tracks.size())) return false;
     const double length=static_cast<double>(p->length)/ticksPerBeat;
     auto copies=state_.tracks[static_cast<std::size_t>(lane)].clips;
-    int next=state_.nextId;
+    int next=state_.nextId, last=-1;
     for(const auto beat:beats) {
         if(!std::isfinite(beat) || beat<0 || beat>duration-length) return false;
         const auto at=std::clamp(snapped(beat,grid),0.0,duration-length);
         if(std::any_of(copies.begin(),copies.end(),[&](const auto& c){return c.pattern==p->id && c.beat==at;})) continue;
         if(copies.size()>=64) return false;
+        last=next;
         copies.push_back({next++,at,length,p->id,false});
     }
     if(next==state_.nextId) return false;
     remember(); state_.tracks[static_cast<std::size_t>(lane)].clips=std::move(copies);
-    state_.nextId=next; state_.selectedTrack=lane; state_.selectedClip=next-1; return true;
+    state_.nextId=next; state_.selectedTrack=lane; state_.selectedClip=last; return true;
 }
 bool Workspace::placePattern(int lane,double beat) { return paintPattern(lane,{beat}); }
 bool Workspace::clonePlacement(int id,int lane,double beat) {
@@ -128,10 +139,6 @@ bool Workspace::moveClipTo(int id,int lane,double beat,bool useSnap) {
     auto copy=*c; copy.beat=at;
     remember(); for(auto& t:state_.tracks) std::erase_if(t.clips,[&](const auto& v){return v.id==id;});
     destination.push_back(copy); state_.selectedTrack=lane; state_.selectedClip=id; return true;
-}
-double Workspace::transportLength() const noexcept {
-    const auto* p=pattern(state_.activePattern);
-    return patternMode && p ? static_cast<double>(p->length)/ticksPerBeat : duration;
 }
 void Workspace::seedPatterns() {
     const char* names[]{"Drums A","Bass A","Chords A","Atmosphere"};
