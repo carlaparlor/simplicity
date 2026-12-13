@@ -106,6 +106,28 @@ GitHub here; only its YAML structure and the Python gates were exercised.
   `Windows installer and portable verification` (4m33s, so the installer/portable
   lifecycle ran on a real build) and both internal-analysis jobs. Merged as PR #11.
 
+## First real release run (tag v0.1.0, run 49095360605)
+
+`verify` passed end to end on GitHub: the tag matched the version, the commit was the
+`Merge pull request #11` merge commit on `main`, and the latest successful `Quality`
+push run for that SHA was selected (run 49094645753). `publish` then failed at the
+checksum step — a bug in this workflow, not in the artifact:
+
+- The `publish` job is `windows-2022`, which has **no `python3` shim**, and the step
+  called bare `python3`. The repository already solves this in `tools/windows/setup.ps1`
+  (`py.exe -3` → `python.exe` → `python3.exe`); the release workflow did not.
+- Both Python steps in `publish` now resolve the interpreter the same way, splat the
+  result (`& $exe @flags`) instead of the non-splatting `@(...)` array form, and write
+  the expected-digest JSON as ASCII so Windows PowerShell cannot prepend a BOM.
+- The failure path now prints the published `SHA256SUMS.txt` before failing, so a
+  mismatch is diagnosable from the annotation alone.
+- `tests/test_release_policy.py` asserts no `python3 ` invocation inside `publish`.
+
+No release was created, and none was partially published (`gh release create` never
+ran). Because the Quality artifact is kept for 14 days only, the corrected workflow
+must be merged and a new tag pushed well inside that window; after it expires the fix
+is a new merge and a new tag, never a rebuild.
+
 ## Known limitations / not verified here
 
 - `.github/workflows/release.yml` has never run on GitHub. The first tagged release is

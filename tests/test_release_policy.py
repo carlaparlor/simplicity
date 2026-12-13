@@ -194,6 +194,23 @@ class WorkflowContractTests(unittest.TestCase):
         # Both jobs call the Actions API (runs + artifacts), so reads must be granted.
         self.assertEqual(self.text.count("actions: read"), 3, "top level and both jobs")
 
+    def test_windows_job_never_assumes_a_posix_python_name(self):
+        publish = self.text.split("publish:")[1]
+        self.assertIn("Get-Command $name", publish)
+        self.assertIn("py.exe", publish)
+        self.assertIn("python.exe", publish)
+        self.assertIn("& $exe @flags tools/check_release.py checksums", publish)
+        self.assertIn("& $exe @flags tools/render_release_notes.py", publish)
+        # `@(expr)` is not splatting: it would pass the flags array as one argument.
+        self.assertNotIn("$python[0] @(", publish)
+        for line in publish.splitlines():
+            with self.subTest(line=line.strip()):
+                self.assertNotIn("python3 ", line, "windows-2022 has no python3 shim")
+
+    def test_checksum_manifest_is_read_as_ascii_on_windows(self):
+        self.assertIn("ConvertTo-Json -Compress | Set-Content -LiteralPath expected.json -Encoding ascii",
+                      self.text)
+
     def test_reuses_the_verified_run_instead_of_rebuilding(self):
         self.assertIn("run-id: ${{ needs.verify.outputs.run-id }}", self.text)
         self.assertIn("Simplicity-Windows-x64-development", self.text)
